@@ -125,6 +125,7 @@
   .btn.primary { background: var(--primary); border-color: var(--primary); color: #fff; }
   .btn.primary:hover:not(:disabled) { background: #2A73D6; }
   .btn.danger:hover:not(:disabled) { border-color: var(--red); color: var(--red); }
+  .btn.small { padding: 3px 8px; font-size: 12px; margin-left: 6px; }
 
   .addbox { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; padding: 0 12px 12px 68px; }
   .addbox .hint { color: var(--muted); font-size: 12.5px; width: 100%; }
@@ -280,10 +281,21 @@
         <span class="count" id="count-ap"></span>
       </div>
 
+      <p class="note" style="margin: 0 0 10px">
+        Going live for the first time? Open the products whose prices you want to keep and press "Keep my price"
+        on those sizes, or leave whole products unticked. Then put the rest live in one go: sizes on Keep my price
+        or a Custom Price are never changed.
+      </p>
       <div class="bulkbar">
+        <label class="check"><input type="checkbox" id="ap-all-shown"> Select all shown</label>
         <button class="btn primary" type="button" id="ap-go-live" disabled>Go live</button>
         <button class="btn" type="button" id="ap-to-test" disabled>Back to test mode</button>
         <span class="hint" id="ap-selected">Tick products to put them live, or back in test mode.</span>
+      </div>
+      <div class="bulkbar">
+        <button class="btn" type="button" id="ap-all-live">Put all products live</button>
+        <button class="btn" type="button" id="ap-all-test">Put all back in test mode</button>
+        <span class="hint">Follows your search: with a search open, only the products that match.</span>
       </div>
 
       <div class="rows" id="rows-ap"><p class="loading">Loading&hellip;</p></div>
@@ -982,10 +994,18 @@
   }
 
   function apNote(s) {
+    if (s.state === "own") return "Keeps your price" + apKeepButton(s, false);
     if (s.state === "custom") return "Custom Price, left alone";
-    if (s.state === "no_price") return "No recent market price, left as it is";
-    if (s.state === "not_read_yet") return "Not priced yet";
-    return s.source && s.source.startsWith("stockx") ? "StockX" : s.source === "goat" ? "GOAT" : esc(s.source || "");
+    if (s.state === "no_price") return "No recent market price, left as it is" + apKeepButton(s, true);
+    if (s.state === "not_read_yet") return "Not priced yet" + apKeepButton(s, true);
+    return (s.source && s.source.startsWith("stockx") ? "StockX" : s.source === "goat" ? "GOAT" : esc(s.source || "")) + apKeepButton(s, true);
+  }
+
+  // Keep my price = price_mode own on that size (/api/listings/price), the same switch as in My catalogue.
+  function apKeepButton(s, keep) {
+    if (!s.id) return "";
+    return ' <button class="btn small" type="button" data-keep="' + (keep ? "own" : "auto") + '" data-id="' + esc(s.id) + '">' +
+      (keep ? "Keep my price" : "Use autopricing") + "</button>";
   }
 
   function apSummary(item) {
@@ -1134,6 +1154,24 @@
     }
   });
 
+  async function apKeep(button) {
+    button.disabled = true;
+
+    try {
+      await api("/api/listings/price", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: Number(button.dataset.id), mode: button.dataset.keep })
+      });
+
+      say(button.dataset.keep === "own" ? "This size keeps your price." : "This size follows autopricing again.");
+      await loadAp();
+    } catch (err) {
+      say(err.message === "LOGIN" ? "Please log in again." : err.message);
+      button.disabled = false;
+    }
+  }
+
   async function apSetLive(live, button) {
     const skus = [...ap.selected];
     if (!skus.length) return;
@@ -1158,11 +1196,51 @@
     }
   }
 
+  $("ap-all-shown").addEventListener("change", (event) => {
+    for (const item of ap.items) {
+      if (event.target.checked) ap.selected.add(item.sku); else ap.selected.delete(item.sku);
+    }
+    drawAp();
+    apPicked();
+  });
+
+  async function apSetAll(live, button) {
+    const search = $("search-ap").value.trim();
+    const what = search ? 'every product matching "' + search + '"' : "every product in your catalogue";
+
+    if (!confirm((live ? "Put " + what + " live? From the next autopricing run their prices in your shop are set by autopricing, except sizes on Keep my price or a Custom Price."
+      : "Put " + what + " back in test mode? Their prices in your shop stay as they are now."))) return;
+
+    button.disabled = true;
+
+    try {
+      const answer = await api("/api/autopricing/live", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ all: true, live, search })
+      });
+
+      ap.selected.clear();
+      say((answer.changed || 0) + (answer.changed === 1 ? " product" : " products") + (live ? " live." : " back in test mode."));
+      await loadAp();
+    } catch (err) {
+      say(err.message === "LOGIN" ? "Please log in again." : err.message);
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  $("ap-all-live").addEventListener("click", (event) => apSetAll(true, event.currentTarget));
+  $("ap-all-test").addEventListener("click", (event) => apSetAll(false, event.currentTarget));
+
   $("ap-go-live").addEventListener("click", (event) => apSetLive(true, event.currentTarget));
   $("ap-to-test").addEventListener("click", (event) => apSetLive(false, event.currentTarget));
 
   $("rows-ap").addEventListener("click", (event) => {
     if (event.target.closest('[data-more="ap"]')) return loadAp(true);
+
+    const keep = event.target.closest("[data-keep]");
+    if (keep) return apKeep(keep);
 
     const card = event.target.closest("[data-ap]");
     if (!card) return;

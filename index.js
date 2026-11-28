@@ -2531,14 +2531,18 @@ app.get("/api/autopricing/preview", async (req, res) => {
         const basis = Number(s.basis);
         const open = s.status === "open" && basis > 0;
 
+        const keep = s.price_mode === "own";
+
         return {
+          id: s.id ?? null,
           size: s.size,
           shop_price: s.shop_price === null ? null : Number(s.shop_price),
           custom_price: s.custom_price === null ? null : Number(s.custom_price),
           source: open ? s.source : null,
           // Custom Price: the store's own, autopricing leaves it alone.
-          will_be: Number(s.custom_price) > 0 ? null : open ? bandPrice(basis, bands, ending) : null,
-          state: Number(s.custom_price) > 0 ? "custom" : open ? "priced" : s.status ? "no_price" : "not_read_yet"
+          // Keep my price (price_mode own): the store's own price, never moved.
+          will_be: keep || Number(s.custom_price) > 0 ? null : open ? bandPrice(basis, bands, ending) : null,
+          state: keep ? "own" : Number(s.custom_price) > 0 ? "custom" : open ? "priced" : s.status ? "no_price" : "not_read_yet"
         };
       })
     }));
@@ -2626,12 +2630,58 @@ app.post("/api/autopricing/live", express.json({ limit: "50kb" }), async (req, r
       return res.status(403).json({ error: "Autopricing is not switched on for your store." });
     }
 
-    const skus = [...new Set((Array.isArray(req.body?.skus) ? req.body.skus : []).map((s) => asText(s).trim().toUpperCase()).filter(Boolean))];
     const live = req.body?.live === true;
+    const forStore = `merchant_record_id=eq.${encodeURIComponent(merchantId)}`;
+
+    /*
+      all: every active product in the catalogue, or every one matching the
+      search the store has open - the first "put it all live". Sizes on Keep
+      my price or a Custom Price stay as they are either way.
+    */
+    if (req.body?.all === true) {
+      const search = asText(req.body?.search).replace(/[^\p{L}\p{N} .\-\/]/gu, "").trim();
+      const filter = search ? `&or=(sku.ilike.*${encodeURIComponent(search)}*,name.ilike.*${encodeURIComponent(search)}*)` : "";
+      const all = [];
+
+      // Paged: Supabase hands out at most 1000 rows at a time.
+      for (let offset = 0; ; offset += 1000) {
+        const page = await supabaseCall(
+          `store_catalogue_products?select=sku&${forStore}&status=eq.active${filter}&order=sku.asc&limit=1000&offset=${offset}`
+        );
+
+        all.push(...(page || []).map((r) => asText(r.sku).trim().toUpperCase()).filter(Boolean));
+        if (!page || page.length < 1000) break;
+      }
+
+      const skus = [...new Set(all)];
+
+      if (!skus.length) return res.status(404).json({ error: "No products match." });
+
+      for (let i = 0; i < skus.length; i += 200) {
+        const chunk = skus.slice(i, i + 200);
+
+        if (live) {
+          await supabaseCall("autoprice_live?on_conflict=merchant_record_id,sku", {
+            method: "POST",
+            headers: { Prefer: "resolution=ignore-duplicates,return=minimal" },
+            body: JSON.stringify(chunk.map((sku) => ({ merchant_record_id: merchantId, sku })))
+          });
+        } else {
+          const list = chunk.map((s) => `"${s.replace(/"/g, "")}"`).join(",");
+
+          await supabaseCall(`autoprice_live?${forStore}&sku=in.(${encodeURIComponent(list)})`, {
+            method: "DELETE",
+            headers: { Prefer: "return=minimal" }
+          });
+        }
+      }
+
+      return res.json({ ok: true, live, changed: skus.length });
+    }
+
+    const skus = [...new Set((Array.isArray(req.body?.skus) ? req.body.skus : []).map((s) => asText(s).trim().toUpperCase()).filter(Boolean))];
 
     if (!skus.length || skus.length > 500) return res.status(400).json({ error: "Choose between 1 and 500 products." });
-
-    const forStore = `merchant_record_id=eq.${encodeURIComponent(merchantId)}`;
 
     if (live) {
       // Only products from this store's own catalogue (its own spelling, a few lower case).
