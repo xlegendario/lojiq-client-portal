@@ -45,7 +45,7 @@ const UNIT_FIELDS = [
   "Unfulfilled Orders Log", "Member WTBs", "External Sales Log",
   // What tells the three apart where the links are silent.
   "Ticket Number", "External Deal ID", "Affiliates Sales Log", "Date Sold (External)",
-  "Fulfillment Status (UOL)"
+  "Fulfillment Status (UOL)", "Order ID (UOL)"
 ];
 
 export const ORDERS = "Unfulfilled Orders Log";
