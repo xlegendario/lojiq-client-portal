@@ -209,9 +209,35 @@ export function externalEarning(sale = {}, pairs = []) {
   const route = text(sale.legacy_selling_vat_type)
     || text(first(live.map((pair) => pair.selling_vat_type)));
 
-  const sellingExVat = route === "VAT21" ? selling / 1.21 : selling;
+  /*
+   * One deal, more than one route: worked out pair by pair.
+   *
+   * A broker deal buys each pair under its own VAT scheme, so a Dutch buyer
+   * can get two pairs at 21% and one under the margin scheme on the same
+   * deal. Reading the whole total as the first pair's route took the 21%
+   * off the margin pair as well: EXTD-000189 (28-11-2026) showed 13.97 where
+   * it made 40. Only when every pair carries its own price and route; a deal
+   * on one route keeps the sum below, which is the one Airtable used.
+   */
+  const routes = new Set(live.map((pair) => text(pair.selling_vat_type)));
+  const perPair = !text(sale.legacy_selling_vat_type) && routes.size > 1 &&
+    live.every((pair) => num(pair.selling_price) !== null && text(pair.selling_vat_type));
+
+  const sellingExVat = perPair
+    ? live.reduce((sum, pair) => sum + (text(pair.selling_vat_type) === "VAT21" ? num(pair.selling_price) / 1.21 : num(pair.selling_price)), 0)
+    : route === "VAT21" ? selling / 1.21 : selling;
 
   const gross = money(sellingExVat - shipping - purchase);
+
+  // The tax on a margin pair's own margin, the same flat step as below.
+  const marginTax = perPair
+    ? live
+      .filter((pair) => text(pair.selling_vat_type) === "Margin")
+      .reduce((sum, pair) => {
+        const margin = num(pair.selling_price) - (num(pair.purchase_price_ex_vat) || 0);
+        return sum + (margin - margin / 1.21);
+      }, 0)
+    : 0;
 
   const names = [...new Set(live.map((pair) => text(pair.product_name)).filter(Boolean))];
 
@@ -232,7 +258,7 @@ export function externalEarning(sale = {}, pairs = []) {
       ? (names[0] || "")
       : `${names[0]} and ${names.length - 1} other${names.length > 2 ? "s" : ""}`,
     where: text(sale.buyer_company) || text(sale.buyer_name),
-    vat_type: route,
+    vat_type: perPair ? [...routes].sort().join(" + ") : route,
     purchase: money(purchase),
     /*
      * On the same scale as every other line, and as the totals under them.
@@ -252,7 +278,9 @@ export function externalEarning(sale = {}, pairs = []) {
      * off the price above, and on a reverse-charged one there is none - so
      * taking it again would be taking it twice.
      */
-    gross_after_tax: route === "VAT21" || route === "VAT0" ? gross : money(gross / 1.21),
+    gross_after_tax: perPair
+      ? money(gross - marginTax)
+      : route === "VAT21" || route === "VAT0" ? gross : money(gross / 1.21),
     pairs: live.length,
     shipping: money(shipping)
   };

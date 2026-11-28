@@ -289,3 +289,20 @@ test("a returned order is not an earning, unless the pair was sold again", () =>
   assert.equal(unitChannel({ ...SHOP, "Fulfillment Status (UOL)": ["Cancelled"] }), "");
   assert.equal(unitChannel({ ...SHOP, "Fulfillment Status (UOL)": ["Returned", "Fulfilled"] }), "Store orders");
 });
+
+test("a deal with 21% pairs and a margin pair is worked out pair by pair", () => {
+  // EXTD-000189 after its invoice was changed.
+  const row = externalEarning(
+    { deal_number: 189, sale_date: "2026-11-28", total_selling_price: "485.17", shipping_costs: "0.00", buyer_company: "Mentastore V.O.F." },
+    [
+      { selling_price: "211.75", selling_vat_type: "VAT21", purchase_price_ex_vat: "153.00", product_name: "UGG" },
+      { selling_price: "123.42", selling_vat_type: "VAT21", purchase_price_ex_vat: "99.00", product_name: "NB 9060" },
+      { selling_price: "150.00", selling_vat_type: "Margin", purchase_price_ex_vat: "135.00", product_name: "XLG" }
+    ]
+  );
+
+  assert.equal(row.selling, 427);
+  assert.equal(row.gross, 40);
+  assert.equal(row.gross_after_tax, 37.4);
+  assert.equal(row.vat_type, "Margin + VAT21");
+});
