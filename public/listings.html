@@ -154,6 +154,7 @@
   .ap-margins summary { cursor: pointer; font-weight: 600; }
   .ap-margins table { max-width: 420px; margin: 8px 0; }
   .ap-margins .amount { width: 110px; }
+  .ap-ending { display: flex; align-items: center; gap: 8px; margin: 10px 0 4px; font-size: 13px; }
   .bulkbar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 12px; }
   .bulkbar .hint { color: var(--muted); font-size: 12.5px; }
   .head.ap { cursor: default; }
@@ -249,6 +250,16 @@
           Per cost band: a pair that costs us at least "Cost from" gets this margin on top. Only for autopricing;
           it does not change your agreement with Lojiq. Save, and the prices below follow at once.
         </p>
+        <label class="ap-ending">Prices end in
+          <select class="select" id="ap-ending">
+            <option value="0">Whole euros (325)</option>
+            <option value="0.5">,50 (324,50)</option>
+            <option value="0.9">,90 (324,90)</option>
+            <option value="0.95">,95 (324,95)</option>
+            <option value="0.99">,99 (324,99)</option>
+            <option value="9">A 9 (329)</option>
+          </select>
+        </label>
         <table>
           <thead><tr><th>Cost from</th><th>Margin</th><th></th></tr></thead>
           <tbody id="ap-bands"></tbody>
@@ -1180,8 +1191,44 @@
     if (!answer.enabled) return;
     ap.bands = answer.bands || [];
     drawBands();
+    apEnding(answer.price_ending);
     $("tab-btn-autopricing").hidden = false;
   }).catch(() => {});
+
+  // An ending set in Merchants that is not in the list still shows as itself.
+  function apEnding(value) {
+    const select = $("ap-ending");
+    const wanted = String(Number(value) || 0);
+
+    if (![...select.options].some((o) => o.value === wanted)) {
+      select.add(new Option("Ends in " + wanted, wanted));
+    }
+
+    select.value = wanted;
+    select.dataset.saved = wanted;
+  }
+
+  $("ap-ending").addEventListener("change", async (event) => {
+    const select = event.currentTarget;
+    select.disabled = true;
+
+    try {
+      const answer = await api("/api/autopricing/price-ending", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ending: Number(select.value) })
+      });
+
+      apEnding(answer.price_ending);
+      say("Saved. The prices below and every price we set in your shop now end this way.");
+      await loadAp();
+    } catch (err) {
+      select.value = select.dataset.saved || "0";
+      say(err.message === "LOGIN" ? "Please log in again." : err.message);
+    } finally {
+      select.disabled = false;
+    }
+  });
 </script>
 </body>
 </html>

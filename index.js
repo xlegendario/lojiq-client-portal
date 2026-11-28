@@ -2566,6 +2566,36 @@ app.post("/api/autopricing/margins", express.json({ limit: "10kb" }), async (req
   }
 });
 
+/*
+ * The store's price ending (Merchants "Price Ending"), set by the store itself
+ * from the Autopricing tab. The same field every price Lojiq sets in this shop
+ * follows (consignment stock too), so the shop keeps one look.
+ */
+app.post("/api/autopricing/price-ending", express.json({ limit: "1kb" }), async (req, res) => {
+  try {
+    const merchantId = await shelfMerchantId(req, res);
+
+    if (!merchantId) return;
+
+    if (!(await autopricingSettings(merchantId))) {
+      return res.status(403).json({ error: "Autopricing is not switched on for your store." });
+    }
+
+    const ending = Math.round(Number(req.body?.ending) * 100) / 100;
+
+    if (!Number.isFinite(ending) || priceEndingOf({ "Price Ending": ending }) !== ending) {
+      return res.status(400).json({ error: "Choose cents below €1 (like 0.50) or a last digit from 1 to 9." });
+    }
+
+    await airtable(AIRTABLE_MERCHANTS_TABLE).update(merchantId, { "Price Ending": ending || null });
+
+    res.json({ ok: true, price_ending: ending });
+  } catch (err) {
+    console.error("Failed to save the price ending:", err);
+    res.status(500).json({ error: "Could not save your price ending", details: err.message });
+  }
+});
+
 app.post("/api/autopricing/live", express.json({ limit: "50kb" }), async (req, res) => {
   try {
     const merchantId = await shelfMerchantId(req, res);
