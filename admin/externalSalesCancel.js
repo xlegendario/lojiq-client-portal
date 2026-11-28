@@ -298,6 +298,18 @@ export const settleInRompslomp = (creditNotes, made) =>
     ? [`In Rompslomp, settle ${creditNotes.join(", ")} against ${made.join(", ")}: no payment comes in for either.`]
     : [];
 
+/*
+ * What a pair's price is on its Inventory Unit.
+ *
+ * "Selling Price" on a unit is without VAT everywhere in the business, and
+ * Airtable works every profit out from it - so a Dutch 21% sale goes on at
+ * the price over 1.21. Margin goods carry the gross price (the tax sits in
+ * the margin) and a reverse-charged sale already is the net price. The
+ * broker deal writes the unit the same way when the pair is bought.
+ */
+export const unitSellingPrice = (amount, sellingVatType) =>
+  round2(text(sellingVatType) === "VAT21" ? Number(amount) / 1.21 : Number(amount));
+
 export function repricePlan({ sale, pairs, wanted = [], invoices = [] }) {
   const live = pairs.filter((pair) => !pair.cancelled_at);
   const problems = [];
@@ -879,7 +891,7 @@ export function createExternalSalesCancel({ db, airtable, invoicing, purchases =
           await airtable.update("Inventory Units", line.unit, {
             "Purchase Price": line.purchase_becomes,
             "Payment Note": `€ ${line.purchase_becomes.toFixed(2)}`,
-            "Selling Price": line.becomes
+            "Selling Price": unitSellingPrice(line.becomes, pairs.find((pair) => pair.id === line.id)?.selling_vat_type)
           });
           log.push(`${name}: seller payout ${line.purchase_was.toFixed(2)} -> ${line.purchase_becomes.toFixed(2)}`);
         } catch (err) {
@@ -1014,6 +1026,32 @@ export function createExternalSalesCancel({ db, airtable, invoicing, purchases =
 
     for (const line of result.lines) {
       await db.patch(`external_sale_pairs?id=eq.${line.id}`, { selling_price: line.becomes });
+    }
+
+    /*
+      And on the unit, where Earnings and Airtable read the profit from.
+
+      Without this the invoice said the new price while every unit kept the
+      old one: EXTD-000189 (28-11-2026) was invoiced again at 211.75 and
+      123.42 incl. VAT, and its two units went on showing a loss at the 175
+      and 102 that had been entered as if they were net. A failure here does
+      not undo the new invoice; it is said, so the unit can be fixed by hand.
+    */
+    for (const line of result.lines) {
+      const pair = pairs.find((p) => p.id === line.id);
+      const unitId = text(pair?.inventory_unit_record_id);
+      const name = line.pair || "a pair";
+
+      if (!unitId) {
+        log.push(`${name}: no Inventory Unit, so its selling price was only changed on the deal.`);
+        continue;
+      }
+
+      try {
+        await airtable.update("Inventory Units", unitId, { "Selling Price": unitSellingPrice(line.becomes, pair.selling_vat_type) });
+      } catch (err) {
+        log.push(`${name}: the selling price on the unit could not be changed (${err.message}); do it by hand.`);
+      }
     }
 
     await db.insert("external_sale_notes", [{

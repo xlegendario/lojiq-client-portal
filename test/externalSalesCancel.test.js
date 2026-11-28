@@ -685,3 +685,17 @@ test("through the returns flow: an unpaid deal settles invoice and credit on Kru
   assert.ok(handed[0].books.todos.some((t) => t.kind === "link_kruispost"));
   assert.ok(out.log.some((line) => /RET-61/.test(line)));
 });
+
+test("changing the invoice puts the new price on the unit too, without VAT on a 21% sale", async () => {
+  const vatPairs = [
+    { ...PAIRS[0], selling_price: 175, selling_vat_type: "VAT21" },
+    { ...PAIRS[1], selling_price: 150, selling_vat_type: "Margin" }
+  ];
+  const { written, cancel } = fakes({ pairs: vatPairs });
+
+  await cancel.repricePairs(S1, { pairs: [{ id: P1, price: 211.75 }, { id: P2, price: 160 }] });
+
+  const price = (id) => written.find((w) => w.id === id && "Selling Price" in w.fields)?.fields["Selling Price"];
+  assert.equal(price("recA"), 175, "211.75 incl. 21% VAT is 175 on the unit");
+  assert.equal(price("recB"), 160, "margin goods keep the gross price");
+});
