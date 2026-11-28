@@ -2406,9 +2406,10 @@ app.post("/api/catalogue/choose", express.json({ limit: "10kb" }), async (req, r
  *
  * For a store that takes autopricing: Autopricing? ticked in Merchants, which
  * we do - a store cannot switch it on itself. Its margins live in
- * autoprice_settings; a ticked store without a row gets one here with the
- * standard margins (the column default). Unticked, the row stays (margins
- * kept) and the tab is gone. The store sets its own margins
+ * autoprice_settings. The first autopricing run after the tick makes that
+ * row, with the store's own Lojiq margins turned into autopricing bands
+ * (startBands in shopify-active-product-sync); until then the tab says it is
+ * being prepared. Unticked, the row stays (margins kept) and the tab is gone. The store sets its own margins
  * per cost band (separate from the Firm Range in Merchants, which stays the
  * order limit), looks at what its prices would become, and puts products
  * live one by one. Only live products get their prices written to Shopify,
@@ -2420,24 +2421,16 @@ async function autopricingSettings(merchantId) {
 
   if (!record?.fields?.["Autopricing?"]) return null;
 
-  const read = () => supabaseCall(
+  const rows = await supabaseCall(
     `autoprice_settings?select=margin_bands,updated_at&merchant_record_id=eq.${encodeURIComponent(merchantId)}`
   ).catch(() => null);
 
-  let rows = await read();
+  const row = Array.isArray(rows) && rows[0] ? rows[0] : null;
 
-  if (Array.isArray(rows) && !rows.length) {
-    await supabaseCall("autoprice_settings?on_conflict=merchant_record_id", {
-      method: "POST",
-      headers: { Prefer: "resolution=ignore-duplicates,return=minimal" },
-      body: JSON.stringify({ merchant_record_id: merchantId })
-    }).catch((err) => console.error("Could not create autopricing margins:", err.message));
-
-    rows = await read();
-  }
-
-  return Array.isArray(rows) && rows[0] ? { ...rows[0], merchant_fields: record.fields } : null;
+  return { ...(row || {}), preparing: !row, merchant_fields: record.fields };
 }
+
+const PREPARING = "Autopricing is being set up for your store: your starting margins and prices appear after the next run, within six hours.";
 
 function cleanBands(raw) {
   return (Array.isArray(raw) ? raw : [])
@@ -2491,6 +2484,7 @@ app.get("/api/autopricing", async (req, res) => {
     const settings = await autopricingSettings(merchantId);
 
     if (!settings) return res.json({ ok: true, enabled: false });
+    if (settings.preparing) return res.json({ ok: true, enabled: true, preparing: true, message: PREPARING, bands: [] });
 
     const record = { fields: settings.merchant_fields };
 
@@ -2516,6 +2510,7 @@ app.get("/api/autopricing/preview", async (req, res) => {
     const settings = await autopricingSettings(merchantId);
 
     if (!settings) return res.status(403).json({ error: "Autopricing is not switched on for your store." });
+    if (settings.preparing) return res.status(409).json({ error: PREPARING });
 
     const record = { fields: settings.merchant_fields };
     const [answer] = await Promise.all([
@@ -2561,7 +2556,10 @@ app.post("/api/autopricing/margins", express.json({ limit: "10kb" }), async (req
 
     if (!merchantId) return;
 
-    if (!(await autopricingSettings(merchantId))) {
+    const settings = await autopricingSettings(merchantId);
+
+    if (settings?.preparing) return res.status(409).json({ error: PREPARING });
+    if (!settings) {
       return res.status(403).json({ error: "Autopricing is not switched on for your store." });
     }
 
@@ -2621,7 +2619,10 @@ app.post("/api/autopricing/live", express.json({ limit: "50kb" }), async (req, r
 
     if (!merchantId) return;
 
-    if (!(await autopricingSettings(merchantId))) {
+    const settings = await autopricingSettings(merchantId);
+
+    if (settings?.preparing) return res.status(409).json({ error: PREPARING });
+    if (!settings) {
       return res.status(403).json({ error: "Autopricing is not switched on for your store." });
     }
 

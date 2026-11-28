@@ -1189,6 +1189,18 @@
   // The Autopricing tab only for a store that takes autopricing.
   api("/api/autopricing").then((answer) => {
     if (!answer.enabled) return;
+
+    // Just switched on: the first run still has to make the margins and prices.
+    if (answer.preparing) {
+      $("tab-btn-autopricing").hidden = false;
+      ap.loaded = true;
+      $("ap-status").className = "ap-status test";
+      $("ap-status").textContent = answer.message;
+      // style, not hidden: .tools and .bulkbar set their own display.
+      for (const el of document.querySelectorAll("#ap-margins, #rows-ap, #tab-autopricing > .tools, #tab-autopricing > .bulkbar")) el.style.display = "none";
+      return;
+    }
+
     ap.bands = answer.bands || [];
     drawBands();
     apEnding(answer.price_ending);
