@@ -2404,8 +2404,11 @@ app.post("/api/catalogue/choose", express.json({ limit: "10kb" }), async (req, r
 /* ------------------------------------------------------------------ *
  * Autopricing (Product Catalog > Autopricing)
  *
- * For a store that takes autopricing: a row in autoprice_settings, which we
- * make - a store cannot switch it on itself. The store sets its own margins
+ * For a store that takes autopricing: Autopricing? ticked in Merchants, which
+ * we do - a store cannot switch it on itself. Its margins live in
+ * autoprice_settings; a ticked store without a row gets one here with the
+ * standard margins (the column default). Unticked, the row stays (margins
+ * kept) and the tab is gone. The store sets its own margins
  * per cost band (separate from the Firm Range in Merchants, which stays the
  * order limit), looks at what its prices would become, and puts products
  * live one by one. Only live products get their prices written to Shopify,
@@ -2413,11 +2416,27 @@ app.post("/api/catalogue/choose", express.json({ limit: "10kb" }), async (req, r
  * ------------------------------------------------------------------ */
 
 async function autopricingSettings(merchantId) {
-  const rows = await supabaseCall(
+  const record = await airtable(AIRTABLE_MERCHANTS_TABLE).find(merchantId).catch(() => null);
+
+  if (!record?.fields?.["Autopricing?"]) return null;
+
+  const read = () => supabaseCall(
     `autoprice_settings?select=margin_bands,updated_at&merchant_record_id=eq.${encodeURIComponent(merchantId)}`
   ).catch(() => null);
 
-  return Array.isArray(rows) && rows[0] ? rows[0] : null;
+  let rows = await read();
+
+  if (Array.isArray(rows) && !rows.length) {
+    await supabaseCall("autoprice_settings?on_conflict=merchant_record_id", {
+      method: "POST",
+      headers: { Prefer: "resolution=ignore-duplicates,return=minimal" },
+      body: JSON.stringify({ merchant_record_id: merchantId })
+    }).catch((err) => console.error("Could not create autopricing margins:", err.message));
+
+    rows = await read();
+  }
+
+  return Array.isArray(rows) && rows[0] ? { ...rows[0], merchant_fields: record.fields } : null;
 }
 
 function cleanBands(raw) {
@@ -2473,7 +2492,7 @@ app.get("/api/autopricing", async (req, res) => {
 
     if (!settings) return res.json({ ok: true, enabled: false });
 
-    const record = await airtable(AIRTABLE_MERCHANTS_TABLE).find(merchantId).catch(() => null);
+    const record = { fields: settings.merchant_fields };
 
     res.json({
       ok: true,
@@ -2498,15 +2517,15 @@ app.get("/api/autopricing/preview", async (req, res) => {
 
     if (!settings) return res.status(403).json({ error: "Autopricing is not switched on for your store." });
 
-    const [answer, record] = await Promise.all([
+    const record = { fields: settings.merchant_fields };
+    const [answer] = await Promise.all([
       supabaseRpc("autoprice_preview", {
         p_merchant: merchantId,
         p_search: asText(req.query.search).trim() || null,
         p_live: ["yes", "no"].includes(asText(req.query.live)) ? asText(req.query.live) : null,
         p_limit: Math.min(Math.max(Number(req.query.limit) || 40, 1), 100),
         p_offset: Math.max(Number(req.query.offset) || 0, 0)
-      }),
-      airtable(AIRTABLE_MERCHANTS_TABLE).find(merchantId).catch(() => null)
+      })
     ]);
 
     const bands = cleanBands(settings.margin_bands);
