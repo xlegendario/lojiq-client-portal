@@ -181,7 +181,7 @@ export function createExternalSalesTracking({ db }) {
    */
   async function applyUpdates(updates = [], { now = new Date() } = {}) {
     const list = (Array.isArray(updates) ? updates : []).filter((u) => UUID.test(text(u?.id)));
-    if (!list.length) return { updated: 0, delivered: [], unknown: [] };
+    if (!list.length) return { updated: 0, delivered: [], delivered_details: [], unknown: [] };
 
     const parcels = await db.get(`shipments?select=*&id=in.(${list.map((u) => `"${text(u.id)}"`).join(",")})`);
     const byId = new Map(parcels.map((parcel) => [parcel.id, parcel]));
@@ -208,6 +208,9 @@ export function createExternalSalesTracking({ db }) {
     }
 
     const delivered = [];
+    // What the engine needs for the "delivered" message in Discord, which
+    // store orders and Member WTBs have always had (30-11-2026).
+    const deliveredDetails = [];
     const shipped = [];
 
     for (const saleId of touchedSales) {
@@ -254,9 +257,30 @@ export function createExternalSalesTracking({ db }) {
 
       await db.patch(`external_sales?id=eq.${current.id}`, change);
       delivered.push(dealId(current));
+
+      const detail = await db.get(
+        `external_sale_pairs?select=item_id,sku,size,product_name,image_url,inventory_unit_record_id&sale_id=eq.${saleId}&cancelled_at=is.null`
+      ).catch(() => []);
+      deliveredDetails.push({
+        deal: dealId(current),
+        kind: text(current.kind),
+        buyer_name: text(current.buyer_name),
+        buyer_company: text(current.buyer_company),
+        buyer_id: text(current.buyer_id),
+        payment_status: text(current.payment_status),
+        delivered_at: change.delivered_at,
+        pairs: (detail || []).map((pair) => ({
+          item_id: text(pair.item_id),
+          sku: text(pair.sku),
+          size: text(pair.size),
+          product_name: text(pair.product_name),
+          image_url: text(pair.image_url),
+          inventory_unit_record_id: text(pair.inventory_unit_record_id)
+        }))
+      });
     }
 
-    return { updated, shipped, delivered, unknown };
+    return { updated, shipped, delivered, delivered_details: deliveredDetails, unknown };
   }
 
   /*

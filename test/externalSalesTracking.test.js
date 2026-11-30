@@ -88,6 +88,12 @@ test("what the engine found is written to the parcels and rolls up to the deal",
   assert.deepEqual(rest.delivered, ["EXTD-000081"]);
   assert.equal(db.tables.external_sales[0].shipping_status, "delivered");
   assert.equal(db.tables.external_sales[0].delivered_at, "2026-09-25T11:30:00.000Z");
+  // The engine posts the delivered message from these.
+  assert.equal(rest.delivered_details.length, 1);
+  assert.equal(rest.delivered_details[0].deal, "EXTD-000081");
+  assert.equal(rest.delivered_details[0].delivered_at, "2026-09-25T11:30:00.000Z");
+  assert.ok(Array.isArray(rest.delivered_details[0].pairs));
+  assert.deepEqual(half.delivered_details, []);
 });
 
 test("a parcel the portal does not know is reported back, not written", async () => {
