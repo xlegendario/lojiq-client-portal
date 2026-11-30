@@ -587,7 +587,7 @@
           <td>${esc(r.sku || "—")} <span class="sub">${esc(r.size || "")}</span><div class="sub">${esc(r.item_id || "")}</div></td>
           <td>${esc(r.seller_id || r.store_name || "—")}${r.seller_name ? `<div class="sub">${esc(r.seller_name)}</div>` : ""}</td>
           <td style="white-space:normal;max-width:520px">${esc(t.text)}</td>
-          <td><input type="checkbox" data-list-tick="${esc(t.id)}" data-return="${esc(r.id)}" aria-label="Done"></td>
+          <td><input type="checkbox" data-no-range data-list-tick="${esc(t.id)}" data-return="${esc(r.id)}" aria-label="Done"></td>
         </tr>`).join("");
     }
 
@@ -765,7 +765,7 @@
         <div class="group">
           <h3>To do</h3>
           ${todos.length ? `<ul class="link-list">${todos.map((t) => `
-            <li><label class="todo"><input type="checkbox" data-todo="${esc(t.id)}"${t.done ? " checked" : ""}> <span${t.done ? ' class="sub" style="text-decoration:line-through"' : ""}>${esc(t.text)}</span></label></li>`).join("")}</ul>` : '<span class="sub">Nothing.</span>'}
+            <li><label class="todo"><input type="checkbox" data-no-range data-todo="${esc(t.id)}"${t.done ? " checked" : ""}> <span${t.done ? ' class="sub" style="text-decoration:line-through"' : ""}>${esc(t.text)}</span></label></li>`).join("")}</ul>` : '<span class="sub">Nothing.</span>'}
         </div>
         <div class="group">
           <h3>History</h3>
@@ -1033,5 +1033,6 @@
       })
       .catch(() => { $("userName").textContent = ""; });
   </script>
+  <script src="/shift-select.js"></script>
 </body>
 </html>

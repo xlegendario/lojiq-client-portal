@@ -2826,7 +2826,7 @@
           </div>
           <a class="lbl-download" href="/api/partner/documents/${encodeURIComponent(d.id)}/pdf" target="_blank" rel="noopener"><span>${esc(t("sd_download"))}</span><small>${esc(d.number)}</small></a>
           <label class="check" style="padding:12px 2px 0">
-            <input type="checkbox" data-sd-paid="${esc(d.id)}"${d.buyer_paid ? " checked" : ""}>
+            <input type="checkbox" data-no-range data-sd-paid="${esc(d.id)}"${d.buyer_paid ? " checked" : ""}>
             <span><b>${esc(t("sd_buyer_paid"))}</b><small>${esc(t("sd_buyer_paid_hint"))}</small></span>
           </label>` : d.status === "requested"
           ? `<a class="lbl-download" href="/api/partner/documents/${encodeURIComponent(d.id)}/pdf" target="_blank" rel="noopener"><span>${esc(t("sd_view_draft"))}</span><small>${esc(money(d.total))}</small></a>`
@@ -3433,5 +3433,6 @@
     applyLang();
     api("/api/partner/me").then((data) => showApp(data.partner)).catch(() => showLogin());
   </script>
+  <script src="/shift-select.js"></script>
 </body>
 </html>

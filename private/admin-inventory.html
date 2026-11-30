@@ -747,7 +747,7 @@
           <td>
             <div class="sale-cell">
               <span data-badge>${saleBadge(sale)}</span>
-              <label class="sale-hold"><input type="checkbox" data-field="hold" ${sale.held_back ? "checked" : ""}> Hold back</label>
+              <label class="sale-hold"><input type="checkbox" data-no-range data-field="hold" ${sale.held_back ? "checked" : ""}> Hold back</label>
               <span class="sale-state" data-state></span>
             </div>
           </td>
@@ -1133,5 +1133,6 @@
       })
       .catch(() => { $("userName").textContent = ""; });
   </script>
+  <script src="/shift-select.js"></script>
 </body>
 </html>
