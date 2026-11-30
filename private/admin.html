@@ -567,6 +567,15 @@
     .summary-bar { display: flex; flex-wrap: wrap; gap: 6px 18px; color: var(--muted); }
     .summary-bar .selection { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 2px 4px 2px 10px; border: 1px solid var(--primary); border-radius: 8px; color: var(--text); }
     .summary-bar strong { color: var(--strong); font-variant-numeric: tabular-nums; }
+    .due-overview { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; flex-basis: 100%; }
+    .due-chip { display: inline-flex; align-items: baseline; gap: 6px; padding: 4px 10px; border: 1px solid var(--strip-line); border-radius: 8px; background: var(--panel); color: var(--muted); font: inherit; cursor: pointer; }
+    .due-chip strong { color: var(--strong); }
+    .due-chip.active { border-color: var(--primary); }
+    .due-chip.overdue strong { color: var(--red); }
+    .due-chip.today strong { color: var(--warning); }
+    .due-badge { font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .due-badge.overdue { color: var(--red); font-weight: 700; }
+    .due-badge.today { color: var(--warning); font-weight: 700; }
 
     .state { padding: 40px 16px; text-align: center; color: var(--muted); }
     .state.error-state { color: var(--red); }
@@ -764,6 +773,17 @@
           </select>
           <select class="select" id="typeFilter" aria-label="Seller Type" hidden>
             <option value="">Every type</option>
+          </select>
+          <select class="select" id="dueFilter" aria-label="Due" hidden>
+            <option value="all">Every due date</option>
+            <option value="now">Due now (overdue or today)</option>
+            <option value="week">Due this week</option>
+            <option value="later">Delivered, due later</option>
+            <option value="undelivered">Not delivered yet</option>
+          </select>
+          <select class="select" id="payoutSort" aria-label="Sort sellers" hidden>
+            <option value="due">Sellers by due date</option>
+            <option value="amount">Sellers by amount owed</option>
           </select>
           <label class="until" id="untilFilter" hidden>Sold up to <input class="input" id="untilDate" type="date" aria-label="Sold up to and including"></label>
           <div class="picker" id="skuPicker" hidden>
@@ -1004,6 +1024,8 @@
     state.unitType = params.get("type") || "";
     state.skus = params.getAll("sku").filter(Boolean);
     state.until = /^\d{4}-\d{2}-\d{2}$/.test(params.get("until") || "") ? params.get("until") : "";
+    state.due = ["now", "week", "later", "undelivered"].includes(params.get("due")) ? params.get("due") : "all";
+    state.payoutSort = params.get("sort") === "amount" ? "amount" : "due";
     state.skuMode = params.get("sku_mode") === "exclude" ? "exclude" : "include";
 
     return params.get("open") || "";
@@ -1023,6 +1045,8 @@
       for (const sku of state.skus) params.append("sku", sku);
       if (state.skus.length && state.skuMode === "exclude") params.set("sku_mode", "exclude");
       if (state.until) params.set("until", state.until);
+      if (state.due !== "all") params.set("due", state.due);
+      if (state.payoutSort !== "due") params.set("sort", state.payoutSort);
     }
     if (state.buyer && state.section === "mwtb") params.set("buyer", state.buyer);
     if (state.q) params.set("q", state.q);
@@ -1183,6 +1207,10 @@
     $("typeFilter").hidden = !isPayouts;
     $("skuPicker").hidden = !isPayouts;
     $("untilFilter").hidden = !isPayouts;
+    $("dueFilter").hidden = !isPayouts;
+    $("payoutSort").hidden = !isPayouts;
+    $("dueFilter").value = state.due;
+    $("payoutSort").value = state.payoutSort;
     $("untilDate").value = state.until;
     $("skuButton").textContent = skuLabel();
     $("skuButton").classList.toggle("active", isPayouts && state.skus.length > 0);
@@ -1505,6 +1533,16 @@
     filtersChanged();
   });
 
+  $("dueFilter").addEventListener("change", () => {
+    state.due = $("dueFilter").value;
+    filtersChanged();
+  });
+
+  $("payoutSort").addEventListener("change", () => {
+    state.payoutSort = $("payoutSort").value;
+    filtersChanged();
+  });
+
   $("untilDate").addEventListener("change", () => {
     state.until = $("untilDate").value;
     filtersChanged();
@@ -1688,11 +1726,42 @@
 
   const allRows = (m) => (m.all ? m.all.groups.flatMap((group) => group.rows) : []);
 
+  /*
+   * Seller Payouts due dates. A unit is due a fixed number of working days
+   * after its pair was delivered (the server works the day out). Today and
+   * this week are Amsterdam days; the week runs to Sunday.
+   */
+  const amsterdamToday = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Amsterdam", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+
+  function weekEnd(today) {
+    const date = new Date(`${today}T00:00:00Z`);
+    date.setUTCDate(date.getUTCDate() + ((7 - date.getUTCDay()) % 7));
+    return date.toISOString().slice(0, 10);
+  }
+
+  function dueBucket(row, today = amsterdamToday()) {
+    if (!row.due) return "undelivered";
+    if (row.due < today) return "overdue";
+    if (row.due === today) return "today";
+    if (row.due <= weekEnd(today)) return "week";
+    return "later";
+  }
+
+  const DUE_FILTERS = {
+    now: ["overdue", "today"],
+    week: ["overdue", "today", "week"],
+    later: ["later"],
+    undelivered: ["undelivered"]
+  };
+
+  const byDue = (a, b) => (a.due && b.due) ? a.due.localeCompare(b.due) || (a.delivered || "").localeCompare(b.delivered || "")
+    : a.due ? -1 : b.due ? 1 : (a.date || "").localeCompare(b.date || "");
+
   function filterMoney(kind) {
     const m = MONEY[kind];
     const needle = state.q.toLowerCase();
 
-    const rows = allRows(m).filter((row) => {
+    const matched = allRows(m).filter((row) => {
       if (kind === "payments") {
         if (state.stores.length && (state.storeMode === "exclude" ? state.stores.includes(row.store) : !state.stores.includes(row.store))) return false;
         if (state.kind !== "all" && row.source !== state.kind) return false;
@@ -1716,6 +1785,22 @@
         (!needle || [row.seller.name, row.seller.person, row.seller.discord, row.seller.id, row.item, row.reference, row.product, row.sku].join(" ").toLowerCase().includes(needle));
     });
 
+    // What is due, over everything the other filters let through; the due
+    // filter itself then narrows the rows.
+    let buckets = null;
+    let rows = matched;
+
+    if (kind === "payouts") {
+      const today = amsterdamToday();
+      buckets = { overdue: { n: 0, total: 0 }, today: { n: 0, total: 0 }, week: { n: 0, total: 0 }, later: { n: 0, total: 0 }, undelivered: { n: 0, total: 0 } };
+      for (const row of matched) {
+        row.bucket = dueBucket(row, today);
+        buckets[row.bucket].n += 1;
+        buckets[row.bucket].total = money2(buckets[row.bucket].total + row.amount);
+      }
+      if (DUE_FILTERS[state.due]) rows = matched.filter((row) => DUE_FILTERS[state.due].includes(row.bucket));
+    }
+
     const groups = new Map();
 
     for (const row of rows) {
@@ -1725,6 +1810,7 @@
       group.rows.push(row);
       group.total = money2(group.total + row.amount);
       if (row.date && (!group.oldest || row.date < group.oldest)) group.oldest = row.date;
+      if (row.due && (!group.firstDue || row.due < group.firstDue)) group.firstDue = row.due;
     }
 
     const list = [...groups.values()];
@@ -1733,10 +1819,13 @@
       for (const group of list) group.rows.sort((a, b) => (a.date || "").localeCompare(b.date || ""));
       list.sort((a, b) => (a.oldest || "9").localeCompare(b.oldest || "9"));
     } else {
-      list.sort((a, b) => b.total - a.total);
+      // Earliest due seller on top; sellers with nothing delivered last.
+      for (const group of list) group.rows.sort(byDue);
+      if (state.payoutSort === "amount") list.sort((a, b) => b.total - a.total);
+      else list.sort((a, b) => (a.firstDue || "9").localeCompare(b.firstDue || "9") || b.total - a.total);
     }
 
-    return { groups: list, count: rows.length, total: money2(list.reduce((sum, group) => sum + group.total, 0)) };
+    return { groups: list, count: rows.length, total: money2(list.reduce((sum, group) => sum + group.total, 0)), buckets };
   }
 
   // Everything ticked, over the whole list, whatever the search shows now.
@@ -1765,7 +1854,16 @@
     // Bank transfers Dario linked in Rompslomp: also checked every half hour.
     const follow = kind === "payments" ? `<button class="act" type="button" data-check-rompslomp title="Mark store orders paid that Rompslomp has as paid, on the day of the bank transfer">Check Rompslomp</button>` : "";
 
-    $("paymentSummary").innerHTML = listed + follow + selected;
+    const buckets = kind === "payouts" && view ? view.buckets : null;
+    const chip = (key, label, filter) => {
+      const b = buckets[key];
+      return `<button class="due-chip ${key}${state.due === filter ? " active" : ""}" type="button" data-due-chip="${filter}" title="Show only these">${label} <strong>${esc(money.format(b.total))}</strong> <span>${b.n} ${b.n === 1 ? "unit" : "units"}</span></button>`;
+    };
+    const overview = buckets
+      ? `<div class="due-overview">${chip("overdue", "Overdue", "now")}${chip("today", "Due today", "now")}${chip("week", "Due later this week", "week")}${chip("later", "Due later", "later")}${chip("undelivered", "Not delivered yet", "undelivered")}<span title="Working days after the delivery day; weekends and Dutch public holidays do not count">Due = delivered + ${esc(String(MONEY.payouts.all?.working_days ?? ""))} working days</span></div>`
+      : "";
+
+    $("paymentSummary").innerHTML = overview + listed + follow + selected;
   }
 
   async function loadMoney(kind, ticket, fresh) {
@@ -1779,7 +1877,7 @@
     $("tableHead").innerHTML = isPayouts
       ? `<tr><th class="check"></th><th class="image">Picture</th><th class="id">Item ID</th><th>Type</th><th>Product</th><th>Size</th>
          <th>Ticket</th><th>Shopify</th><th class="money">Payout</th><th class="money">Shipping Deduction</th><th class="status">Verification Status</th>
-         <th class="status">Shipping Status</th><th>Track</th><th class="date">Purchase Date</th></tr>`
+         <th class="status">Shipping Status</th><th>Track</th><th class="date">Purchase Date</th><th class="date">Delivered</th><th class="date">Due</th></tr>`
       : `<tr><th class="check"></th><th class="image">Picture</th><th class="id">ID</th><th>Type</th><th>Shopify</th><th>Rompslomp Invoice</th>
          <th>Product</th><th>Size</th><th class="money">Amount</th><th class="status">Status</th><th class="status">Fulfillment Status</th><th class="status">Shipping Status</th><th>Track</th>
          <th class="date">Date</th><th class="actions">Actions</th></tr>`;
@@ -1826,6 +1924,21 @@
     }
   }
 
+  const DELIVERY_SOURCES = {
+    aftership: "Delivery date from AfterShip",
+    external_sales: "Delivery date of the External Sales deal",
+    manual: "Marked delivered by hand in the admin",
+    status_change: "AfterShip gave no date; the day tracking saw Delivered"
+  };
+
+  // "Tue 08-12-2026" for a YYYY-MM-DD day.
+  function dayLabel(day) {
+    const date = new Date(`${day}T12:00:00Z`);
+    if (Number.isNaN(date.getTime())) return day;
+    const weekday = date.toLocaleDateString("en-GB", { weekday: "short", timeZone: "UTC" });
+    return `${weekday} ${day.slice(8, 10)}-${day.slice(5, 7)}-${day.slice(0, 4)}`;
+  }
+
   function drawMoneyRows(kind) {
     const m = MONEY[kind];
     const isPayouts = kind === "payouts";
@@ -1839,12 +1952,13 @@
 
       if (isPayouts) {
         const info = group.seller.payout_info;
-        head = `<tr class="group-row"><td colspan="14"><div class="group-head">
+        head = `<tr class="group-row"><td colspan="16"><div class="group-head">
           ${groupBox}
           <span class="copy-cell"><strong>${esc(group.seller.name)}</strong>${copyButton(group.seller.name, "Name")}</span>
           ${group.seller.id ? `<span class="meta">${esc(group.seller.id)}</span>` : ""}
           ${group.seller.discord ? `<span class="meta">@${esc(group.seller.discord.replace(/^@/, ""))}</span>` : ""}
           <span class="meta">${group.rows.length} ${group.rows.length === 1 ? "unit" : "units"}</span>
+          ${group.firstDue ? `<span class="meta due-badge ${dueBucket({ due: group.firstDue })}">first due ${esc(dayLabel(group.firstDue))}</span>` : ""}
           <span class="copy-cell"><span class="total">${esc(money.format(group.total))}</span>${copyButton(bankAmount(group.total), "Total")}</span>
           <span class="payout-info${info ? "" : " missing"}">${info ? esc(info) : "No Payout Info"}${copyButton(info, "Payout Info")}</span>
           ${paidButton}
@@ -1882,6 +1996,8 @@
             <td class="status">${render("status", { value: row.shipping })}</td>
             ${track}
             <td class="date">${render("date", { value: row.date })}</td>
+            <td class="date">${row.delivered ? `<span title="${esc(DELIVERY_SOURCES[row.delivered_source] || "")}">${esc(dayLabel(row.delivered))}</span>` : '<span class="dash">—</span>'}</td>
+            <td class="date">${row.due ? `<span class="due-badge ${row.bucket || dueBucket(row)}">${esc(dayLabel(row.due))}</span>` : '<span class="dash">—</span>'}</td>
           </tr>`;
         }
 
@@ -2087,6 +2203,13 @@
   $("paymentSummary").addEventListener("click", (event) => {
     const check = event.target.closest("button[data-check-rompslomp]");
     if (check) return checkRompslomp(check);
+
+    // A due chip filters on it; clicking the active one shows everything again.
+    const dueChip = event.target.closest("button[data-due-chip]");
+    if (dueChip) {
+      state.due = state.due === dueChip.dataset.dueChip ? "all" : dueChip.dataset.dueChip;
+      return filtersChanged();
+    }
 
     const paid = event.target.closest("button[data-paid-selected]");
     if (paid) return openMoneyPaid(paid.dataset.paidSelected, pickedRows(paid.dataset.paidSelected));
@@ -2656,7 +2779,7 @@
   window.addEventListener("hashchange", () => {
     if ($("appView").hidden) return;
 
-    const listKey = () => [state.section, state.view, JSON.stringify(state.stores), state.storeMode, state.buyer, state.q, state.kind, state.shipping, state.unitType, JSON.stringify(state.skus), state.skuMode, state.until].join("|");
+    const listKey = () => [state.section, state.view, JSON.stringify(state.stores), state.storeMode, state.buyer, state.q, state.kind, state.shipping, state.unitType, JSON.stringify(state.skus), state.skuMode, state.until, state.due, state.payoutSort].join("|");
     const sectionBefore = state.section;
     const before = listKey();
     const open = readHash();

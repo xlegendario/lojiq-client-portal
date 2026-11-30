@@ -71,6 +71,7 @@ import { createSelfBilling, mountSelfBilling } from "./adminSelfBilling.js";
 import { createPrivateStorage, createSelfBillingDocuments, mountSelfBillingDocuments } from "./selfBillingDocuments.js";
 import { BUCKET as AGREEMENT_BUCKET, createSellerAgreements, mountSellerAgreements } from "./sellerAgreement.js";
 import { createSupabaseRest } from "./externalSalesSync.js";
+import { createDeliveryLookup, payoutWorkingDays, recordManualDelivery } from "./payoutDue.js";
 import { createRompslomp } from "./externalSalesInvoicing.js";
 import { createPurchaseExpense } from "./purchaseExpense.js";
 import { mountAsiaDeal } from "./asiaDeal.js";
@@ -1316,6 +1317,10 @@ export function createAdminPortal({ usersJson, sessionSecret, airtableToken, air
     return data;
   }
 
+  // Delivery dates for Seller Payouts (admin/payoutDue.js).
+  const deliveriesDb = createSupabaseRest({ supabaseUrl, serviceKey, fetchImpl });
+  const deliveriesFor = deliveriesDb.configured ? createDeliveryLookup({ db: deliveriesDb }) : null;
+
   const deps = {
     airtable,
     returns,
@@ -1378,6 +1383,19 @@ export function createAdminPortal({ usersJson, sessionSecret, airtableToken, air
 
     get deliveredWebhookUrl() {
       return text(services.deliveredWebhookUrl);
+    },
+
+    // Mark Delivered by hand: today becomes the delivery day for the payout,
+    // unless AfterShip's date is already there. Never fails the action.
+    async recordDelivery(args) {
+      if (!deliveriesDb.configured) return "";
+      try {
+        await recordManualDelivery(deliveriesDb, args);
+        return "";
+      } catch (err) {
+        console.error("[admin] delivery date not recorded:", err.message);
+        return "The delivery date for the seller payout could not be saved.";
+      }
     },
 
     // A notification that fails must not undo the status that was already
@@ -1713,7 +1731,7 @@ export function createAdminPortal({ usersJson, sessionSecret, airtableToken, air
     };
 
     try {
-      const data = await cached(JSON.stringify(["payouts", filters, req.query._ ? Date.now() : 0]), () => loadPayouts(airtable, filters, { openReturns: returns.openByUnit }));
+      const data = await cached(JSON.stringify(["payouts", filters, req.query._ ? Date.now() : 0]), () => loadPayouts(airtable, filters, { openReturns: returns.openByUnit, deliveriesFor, workingDays: payoutWorkingDays() }));
 
       if (filters.shipping === "all" && !filters.type && !filters.search) lastMoneyCounts["money/payouts"] = data.count;
 

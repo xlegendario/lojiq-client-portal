@@ -476,6 +476,15 @@ export const ACTIONS = {
         notes.push(await deps.notify(deps.deliveredWebhookUrl, memberWtbDeliveredBody(f, buyer), "delivered message"));
       }
 
+      // The seller's payout is counted from the delivery day.
+      if (deps.recordDelivery) {
+        notes.push(await deps.recordDelivery({
+          reference: text(source === "store" ? f["Order ID"] : f["Member WTB ID"]),
+          kind: source === "store" ? "order" : "member_wtb",
+          recordId: record.id
+        }));
+      }
+
       return { message: ["Marked delivered.", ...notes.filter(Boolean)].join(" "), changed: fields };
     }
   },

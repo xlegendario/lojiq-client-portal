@@ -11,6 +11,13 @@
 // Note: "To Pay" is set as soon as a unit is sold or allocated, before it has
 // shipped. Shipping Status is shown and filterable for that reason; nothing
 // is filtered out by default.
+//
+// Due date (28-11-2026): a seller is paid a fixed number of working days after
+// the pair was delivered (admin/payoutDue.js). Each unit carries the delivery
+// day of its reference (Ticket Number, else the linked order / WTB / deal) and
+// the day it is due; units without a delivery yet have neither.
+
+import { amsterdamDay, dueDay } from "./payoutDue.js";
 
 const text = (value) => (value === null || value === undefined ? "" : String(value).trim());
 const first = (value) => (Array.isArray(value) ? value[0] : value);
@@ -117,6 +124,7 @@ function unitRow(record, sellers, orderIds = new Map(), ticketOrders = new Map()
     reference,
     // Just the ID, for pasting into the bank transfer's description.
     reference_id: ticket || linkedId,
+    linked_id: linkedId,
     now_on: nowOn,
     shopify,
     shipping: original ? text(first(original["Shipping Status"])) : onOrder ? text(first(f["Shipping Status"])) : onWtb ? text(first(f["Shipping Status (MWTB)"])) : "",
@@ -132,6 +140,14 @@ function unitRow(record, sellers, orderIds = new Map(), ticketOrders = new Map()
       payout_info: text(seller["Payout Info"])
     }
   };
+}
+
+// Due first (earliest on top), then units not delivered yet by purchase date.
+export function byDue(a, b) {
+  if (a.due && b.due) return a.due.localeCompare(b.due) || (a.delivered || "").localeCompare(b.delivered || "");
+  if (a.due) return -1;
+  if (b.due) return 1;
+  return (a.date || "").localeCompare(b.date || "");
 }
 
 function matchesShipping(row, filter) {
@@ -196,7 +212,7 @@ async function loadTicketOrders(airtable, orderIds) {
  * the pair is scanned back in, so paying it asks for a second confirmation
  * (payAnyway) - but it can be paid: the seller may be owed regardless.
  */
-export async function loadPayouts(airtable, { shipping = "all", type = "", search = "" } = {}, { openReturns = null } = {}) {
+export async function loadPayouts(airtable, { shipping = "all", type = "", search = "" } = {}, { openReturns = null, deliveriesFor = null, workingDays = 7 } = {}) {
   const records = await selectAll(airtable, UNIT_TABLE, {
     formula: `AND({Payment Status} = 'To Pay', {Availability Status} != 'Inactive')`,
     fields: PAYOUT_FIELDS
@@ -220,6 +236,22 @@ export async function loadPayouts(airtable, { shipping = "all", type = "", searc
     }
   }
 
+  // Supabase unreachable must not take the payout list down with it.
+  const deliveries = deliveriesFor
+    ? await deliveriesFor(allRows.flatMap((row) => [row.reference_id, row.linked_id])).catch((err) => {
+        console.error("[payouts] delivery dates not read:", err.message);
+        return new Map();
+      })
+    : new Map();
+
+  for (const row of allRows) {
+    // The ticket's own delivery; the linked sale's when the ticket has none.
+    const found = deliveries.get(row.reference_id) || deliveries.get(row.linked_id) || null;
+    row.delivered = found ? amsterdamDay(found.delivered_at) : "";
+    row.delivered_source = found ? found.source : "";
+    row.due = found ? dueDay(found.delivered_at, workingDays) : "";
+  }
+
   const rows = allRows.filter((row) => {
     if (!matchesShipping(row, shipping)) return false;
     if (type && row.type !== type) return false;
@@ -240,10 +272,11 @@ export async function loadPayouts(airtable, { shipping = "all", type = "", searc
   }
 
   const list = [...groups.values()];
-  for (const group of list) group.rows.sort((a, b) => (a.date || "").localeCompare(b.date || ""));
+  for (const group of list) group.rows.sort(byDue);
   list.sort((a, b) => b.total - a.total);
 
   return {
+    working_days: workingDays,
     groups: list,
     count: rows.length,
     total: Math.round(list.reduce((sum, group) => sum + group.total, 0) * 100) / 100,
