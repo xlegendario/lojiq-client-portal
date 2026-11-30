@@ -17,7 +17,7 @@
 // day of its reference (Ticket Number, else the linked order / WTB / deal) and
 // the day it is due; units without a delivery yet have neither.
 
-import { amsterdamDay, dueDay } from "./payoutDue.js";
+import { addWorkingDays, amsterdamDay, termFor } from "./payoutDue.js";
 
 const text = (value) => (value === null || value === undefined ? "" : String(value).trim());
 const first = (value) => (Array.isArray(value) ? value[0] : value);
@@ -212,7 +212,10 @@ async function loadTicketOrders(airtable, orderIds) {
  * the pair is scanned back in, so paying it asks for a second confirmation
  * (payAnyway) - but it can be paid: the seller may be owed regardless.
  */
-export async function loadPayouts(airtable, { shipping = "all", type = "", search = "" } = {}, { openReturns = null, deliveriesFor = null, workingDays = 7 } = {}) {
+export async function loadPayouts(airtable, { shipping = "all", type = "", search = "" } = {}, { openReturns = null, deliveriesFor = null, workingDays = 7, terms = null } = {}) {
+  // The term history when there is one, else one number for every delivery.
+  const history = Array.isArray(terms) && terms.length ? terms : [{ effective_from: "1970-01-01", working_days: workingDays }];
+
   const records = await selectAll(airtable, UNIT_TABLE, {
     formula: `AND({Payment Status} = 'To Pay', {Availability Status} != 'Inactive')`,
     fields: PAYOUT_FIELDS
@@ -249,7 +252,8 @@ export async function loadPayouts(airtable, { shipping = "all", type = "", searc
     const found = deliveries.get(row.reference_id) || deliveries.get(row.linked_id) || null;
     row.delivered = found ? amsterdamDay(found.delivered_at) : "";
     row.delivered_source = found ? found.source : "";
-    row.due = found ? dueDay(found.delivered_at, workingDays) : "";
+    row.term_days = row.delivered ? termFor(row.delivered, history, workingDays) : null;
+    row.due = row.delivered ? addWorkingDays(row.delivered, row.term_days) : "";
   }
 
   const rows = allRows.filter((row) => {
@@ -276,7 +280,8 @@ export async function loadPayouts(airtable, { shipping = "all", type = "", searc
   list.sort((a, b) => b.total - a.total);
 
   return {
-    working_days: workingDays,
+    working_days: termFor(amsterdamDay(new Date()), history, workingDays),
+    terms: history,
     groups: list,
     count: rows.length,
     total: Math.round(list.reduce((sum, group) => sum + group.total, 0) * 100) / 100,

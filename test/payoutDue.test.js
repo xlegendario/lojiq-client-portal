@@ -83,3 +83,32 @@ test("payouts: each unit carries its delivery and due day, earliest due first", 
   assert.equal(down.count, 3);
   assert.equal(down.groups[0].rows[0].due, "");
 });
+
+test("payout terms: the term in force on the delivery day decides, a later change does not move it", async () => {
+  const { termFor } = await import("../admin/payoutDue.js");
+  const terms = [{ effective_from: "2026-01-01", working_days: 7 }, { effective_from: "2026-12-01", working_days: 10 }];
+  assert.equal(termFor("2026-11-30", terms), 7);
+  assert.equal(termFor("2026-12-01", terms), 10);
+  assert.equal(termFor("2025-06-01", terms, 5), 5);
+  // Monday delivery: counting starts Tuesday, 7 working days -> Wednesday a week later.
+  assert.equal(dueDay("2026-11-30T10:00:00Z", terms), "2026-12-09");
+  assert.equal(dueDay("2026-12-01T10:00:00Z", terms), addWorkingDays("2026-12-01", 10));
+});
+
+test("payout terms: set checks the input and writes on the start day", async () => {
+  const { createPayoutTerms } = await import("../admin/payoutDue.js");
+  const rows = [{ id: 1, effective_from: "2026-01-01", working_days: 7 }];
+  const inserted = [];
+  const db = {
+    async get() { return rows; },
+    async insert(path, body, prefer) { inserted.push({ path, body, prefer }); rows.push({ id: 2, ...body[0] }); },
+    async remove() {}
+  };
+  const store = createPayoutTerms({ db });
+  await assert.rejects(store.set({ effectiveFrom: "2026-12-01", workingDays: 3.5 }), /whole number/);
+  await assert.rejects(store.set({ effectiveFrom: "dec", workingDays: 5 }), /delivery day/);
+  await store.set({ effectiveFrom: "2026-12-01", workingDays: 10, note: "Busy", actor: "Dario" });
+  assert.match(inserted[0].path, /on_conflict=effective_from/);
+  assert.equal(inserted[0].body[0].working_days, 10);
+  await assert.rejects(createPayoutTerms({ db: { get: async () => [{ id: 1, effective_from: "2026-01-01" }] } }).remove(1), /at least one/);
+});

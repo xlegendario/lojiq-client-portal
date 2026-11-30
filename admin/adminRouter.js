@@ -71,7 +71,7 @@ import { createSelfBilling, mountSelfBilling } from "./adminSelfBilling.js";
 import { createPrivateStorage, createSelfBillingDocuments, mountSelfBillingDocuments } from "./selfBillingDocuments.js";
 import { BUCKET as AGREEMENT_BUCKET, createSellerAgreements, mountSellerAgreements } from "./sellerAgreement.js";
 import { createSupabaseRest } from "./externalSalesSync.js";
-import { createDeliveryLookup, payoutWorkingDays, recordManualDelivery } from "./payoutDue.js";
+import { PayoutTermError, createDeliveryLookup, createPayoutTerms, payoutWorkingDays, recordManualDelivery } from "./payoutDue.js";
 import { createRompslomp } from "./externalSalesInvoicing.js";
 import { createPurchaseExpense } from "./purchaseExpense.js";
 import { mountAsiaDeal } from "./asiaDeal.js";
@@ -1320,6 +1320,7 @@ export function createAdminPortal({ usersJson, sessionSecret, airtableToken, air
   // Delivery dates for Seller Payouts (admin/payoutDue.js).
   const deliveriesDb = createSupabaseRest({ supabaseUrl, serviceKey, fetchImpl });
   const deliveriesFor = deliveriesDb.configured ? createDeliveryLookup({ db: deliveriesDb }) : null;
+  const payoutTerms = deliveriesDb.configured ? createPayoutTerms({ db: deliveriesDb, fallback: payoutWorkingDays() }) : null;
 
   const deps = {
     airtable,
@@ -1731,7 +1732,14 @@ export function createAdminPortal({ usersJson, sessionSecret, airtableToken, air
     };
 
     try {
-      const data = await cached(JSON.stringify(["payouts", filters, req.query._ ? Date.now() : 0]), () => loadPayouts(airtable, filters, { openReturns: returns.openByUnit, deliveriesFor, workingDays: payoutWorkingDays() }));
+      const data = await cached(JSON.stringify(["payouts", filters, req.query._ ? Date.now() : 0]), async () => {
+        // Supabase unreachable: one number for everything (PAYOUT_WORKING_DAYS).
+        const terms = payoutTerms ? await payoutTerms.list().catch((err) => {
+          console.error("[payouts] payout terms not read:", err.message);
+          return null;
+        }) : null;
+        return loadPayouts(airtable, filters, { openReturns: returns.openByUnit, deliveriesFor, workingDays: payoutWorkingDays(), terms });
+      });
 
       if (filters.shipping === "all" && !filters.type && !filters.search) lastMoneyCounts["money/payouts"] = data.count;
 
@@ -1739,6 +1747,32 @@ export function createAdminPortal({ usersJson, sessionSecret, airtableToken, air
     } catch (err) {
       console.error("[admin] payouts failed:", err.message);
       res.status(502).json({ error: "Could not load the payouts from Airtable." });
+    }
+  });
+
+  // The payout term: working days after delivery, from a delivery day on.
+  router.post("/api/admin/payouts/terms", async (req, res) => {
+    if (!payoutTerms) return res.status(503).json({ error: "Payout terms need SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY on this service." });
+    try {
+      const body = req.body || {};
+      const terms = body.remove
+        ? await payoutTerms.remove(body.remove)
+        : await payoutTerms.set({ effectiveFrom: body.effective_from, workingDays: body.working_days, note: body.note, actor: req.admin?.name || req.admin?.email || "" });
+
+      cache.clear();
+      audit.record({
+        actor: req.admin,
+        action: body.remove ? "Payout term removed" : "Payout term set",
+        source: "payout_terms",
+        recordId: String(body.remove || body.effective_from || ""),
+        label: body.remove ? `term ${body.remove}` : `${body.working_days} working days from ${body.effective_from}`,
+        details: { terms }
+      });
+      res.json({ ok: true, terms });
+    } catch (err) {
+      if (err instanceof PayoutTermError) return res.status(err.status).json({ error: err.message });
+      console.error("[admin] payout term failed:", err.message);
+      res.status(502).json({ error: "The payout term could not be saved." });
     }
   });
 

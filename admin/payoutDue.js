@@ -7,6 +7,13 @@
 // Delivery dates come from Supabase: shipment_deliveries for store orders and
 // Member WTBs (written by the automation engine from AfterShip), and
 // external_sales.delivered_at for External Sales deals (EXTD-).
+//
+// The term changes now and then (longer in busy periods), so it is a history
+// in Supabase payout_terms: each row holds from which delivery day on a
+// number of working days applies. A pair is due under the term that was in
+// force on the day it was delivered; changing the term does not move what was
+// already promised. Changed in the Seller Payouts tab. PAYOUT_WORKING_DAYS is
+// only the fallback while that table cannot be read.
 
 const text = (value) => (value === null || value === undefined ? "" : String(value).trim());
 
@@ -84,10 +91,67 @@ export function addWorkingDays(day, n) {
   return iso(date);
 }
 
-// The due day for a delivery moment, or "" when there is none.
-export function dueDay(deliveredAt, workingDays) {
+// The working days in force on a delivery day: the latest term that started
+// on or before it. terms: [{ effective_from, working_days }].
+export function termFor(day, terms, fallback = DEFAULT_PAYOUT_WORKING_DAYS) {
+  let found = null;
+  for (const term of terms || []) {
+    const from = text(term.effective_from).slice(0, 10);
+    if (from && from <= day && (!found || from > found.from)) found = { from, days: Number(term.working_days) };
+  }
+  return found && Number.isInteger(found.days) ? found.days : fallback;
+}
+
+// The due day for a delivery moment, or "" when there is none. termsOrDays is
+// a number of working days, or the term history.
+export function dueDay(deliveredAt, termsOrDays) {
   const day = amsterdamDay(deliveredAt);
-  return day ? addWorkingDays(day, workingDays) : "";
+  if (!day) return "";
+  const days = Array.isArray(termsOrDays) ? termFor(day, termsOrDays) : termsOrDays;
+  return addWorkingDays(day, days);
+}
+
+/*
+ * The term history (Supabase payout_terms).
+ * db: createSupabaseRest (admin/externalSalesSync.js)
+ */
+export class PayoutTermError extends Error {
+  constructor(message, status = 400) {
+    super(message);
+    this.status = status;
+  }
+}
+
+export function createPayoutTerms({ db, fallback = DEFAULT_PAYOUT_WORKING_DAYS }) {
+  async function list() {
+    const rows = await db.get("payout_terms?select=id,effective_from,working_days,note,created_by,created_at&order=effective_from.asc");
+    return (rows || []).map((row) => ({ ...row, effective_from: text(row.effective_from).slice(0, 10) }));
+  }
+
+  // A term from a delivery day on. The same day again replaces that row.
+  async function set({ effectiveFrom, workingDays, note = "", actor = "" }) {
+    const from = text(effectiveFrom);
+    const days = Number(workingDays);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || Number.isNaN(new Date(`${from}T00:00:00Z`).getTime())) throw new PayoutTermError("Pick the delivery day the term starts on.");
+    if (!Number.isInteger(days) || days < 0 || days > 60) throw new PayoutTermError("Working days must be a whole number from 0 to 60.");
+    if (text(note).length > 200) throw new PayoutTermError("Keep the note under 200 characters.");
+
+    await db.insert("payout_terms?on_conflict=effective_from", [{
+      effective_from: from, working_days: days, note: text(note), created_by: text(actor), created_at: new Date().toISOString()
+    }], "resolution=merge-duplicates,return=minimal");
+    return list();
+  }
+
+  // Taking a term back; the first one stays so there is always one.
+  async function remove(id) {
+    const all = await list();
+    if (!all.some((term) => String(term.id) === String(id))) throw new PayoutTermError("That term no longer exists.", 404);
+    if (all.length <= 1) throw new PayoutTermError("There has to be at least one term.");
+    await db.remove(`payout_terms?id=eq.${encodeURIComponent(String(id))}`);
+    return list();
+  }
+
+  return { list, set, remove, fallback };
 }
 
 /*

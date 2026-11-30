@@ -575,6 +575,13 @@
     .due-chip.today strong { color: var(--warning); }
     .due-chip.nodate strong { color: var(--red); }
     .due-badge { font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .term-button { padding: 4px 10px; border: 1px dashed var(--strip-line); border-radius: 8px; background: none; color: var(--muted); font: inherit; cursor: pointer; }
+    .term-button:hover { border-color: var(--primary); color: var(--text); }
+    .term-table { width: 100%; table-layout: fixed; border-collapse: collapse; margin: 4px 0 14px; font-variant-numeric: tabular-nums; }
+    .term-table td { overflow-wrap: anywhere; }
+    .term-table th, .term-table td { padding: 6px 8px; border-bottom: 1px solid var(--strip-line); text-align: left; vertical-align: top; }
+    .term-table th { color: var(--muted); font-weight: 700; }
+    .term-table tr.current td { color: var(--strong); font-weight: 700; }
     .due-badge.overdue { color: var(--red); font-weight: 700; }
     .due-badge.today { color: var(--warning); font-weight: 700; }
 
@@ -881,6 +888,25 @@
         <div class="dialog-foot">
           <button class="btn ghost" id="newOrderCancel" type="button">Cancel</button>
           <button class="btn primary" id="newOrderConfirm" type="submit">Make order</button>
+        </div>
+      </form>
+    </dialog>
+
+    <!-- Payout term: working days after delivery, see admin/payoutDue.js. -->
+    <dialog class="action-dialog" id="termDialog">
+      <form class="action-form" id="termForm" method="dialog" novalidate>
+        <h2>Payout term</h2>
+        <p class="action-note">How many working days after delivery a seller is paid. Counting starts the day after delivery; weekends and Dutch public holidays do not count. A new term applies to pairs delivered from its start day on; pairs delivered before keep the term they had.</p>
+        <table class="term-table"><thead><tr><th>From delivery day</th><th>Working days</th><th>Note</th><th>Set by</th><th></th></tr></thead><tbody id="termRows"></tbody></table>
+        <div class="action-inputs">
+          <div class="field"><label for="term-days">Working days</label><input class="input" id="term-days" type="number" min="0" max="60" step="1" inputmode="numeric"></div>
+          <div class="field"><label for="term-from">For pairs delivered from</label><input class="input" id="term-from" type="date"></div>
+          <div class="field"><label for="term-note">Note (optional)</label><input class="input" id="term-note" type="text" maxlength="200" autocomplete="off" placeholder="e.g. Black Friday period"></div>
+        </div>
+        <div class="error" id="termError" role="alert"></div>
+        <div class="dialog-foot">
+          <button class="btn ghost" id="termCancel" type="button">Close</button>
+          <button class="btn primary" id="termConfirm" type="submit">Save term</button>
         </div>
       </form>
     </dialog>
@@ -1869,7 +1895,7 @@
       return `<button class="due-chip ${key}${state.due === filter ? " active" : ""}" type="button" data-due-chip="${filter}" title="Show only these">${label} <strong>${esc(money.format(b.total))}</strong> <span>${b.n} ${b.n === 1 ? "unit" : "units"}</span></button>`;
     };
     const overview = buckets
-      ? `<div class="due-overview">${chip("overdue", "Overdue", "now")}${chip("today", "Due today", "now")}${chip("week", "Due later this week", "week")}${chip("later", "Due later", "later")}${chip("nodate", "Delivered, no date", "nodate")}${chip("undelivered", "Not delivered yet", "undelivered")}<span title="Working days after the delivery day; weekends and Dutch public holidays do not count">Due = delivered + ${esc(String(MONEY.payouts.all?.working_days ?? ""))} working days</span></div>`
+      ? `<div class="due-overview">${chip("overdue", "Overdue", "now")}${chip("today", "Due today", "now")}${chip("week", "Due later this week", "week")}${chip("later", "Due later", "later")}${chip("nodate", "Delivered, no date", "nodate")}${chip("undelivered", "Not delivered yet", "undelivered")}<button class="term-button" type="button" data-term-open title="Change the payout term">Term: ${esc(String(MONEY.payouts.all?.working_days ?? ""))} working days after delivery · Change</button></div>`
       : "";
 
     $("paymentSummary").innerHTML = overview + listed + follow + selected;
@@ -1932,6 +1958,65 @@
       setState(err.message, true);
     }
   }
+
+  /* ----- Payout term (Seller Payouts) ----- */
+
+  function drawTerms(terms) {
+    const today = amsterdamToday();
+    const current = [...terms].filter((t) => t.effective_from <= today).pop();
+    $("termRows").innerHTML = terms.map((t, i) => `<tr class="${t === current ? "current" : ""}">
+      <td>${esc(dayLabel(t.effective_from))}${t.effective_from > today ? " (upcoming)" : t === current ? " (now)" : ""}</td>
+      <td>${esc(String(t.working_days))}</td>
+      <td>${esc(t.note || "")}</td>
+      <td>${esc(t.created_by || "")}</td>
+      <td>${i > 0 && t.id ? `<button class="act" type="button" data-term-remove="${esc(String(t.id))}">Remove</button>` : ""}</td>
+    </tr>`).join("");
+  }
+
+  function openTerms() {
+    const terms = MONEY.payouts.all?.terms || [];
+    drawTerms(terms);
+    $("term-days").value = String(MONEY.payouts.all?.working_days ?? 7);
+    $("term-from").value = amsterdamToday();
+    $("term-note").value = "";
+    $("termError").textContent = "";
+    $("termDialog").showModal();
+  }
+
+  async function saveTerms(body) {
+    $("termError").textContent = "";
+    $("termConfirm").disabled = true;
+    try {
+      const result = await api("/api/admin/payouts/terms", { method: "POST", body: JSON.stringify(body) });
+      drawTerms(result.terms || []);
+      MONEY.payouts.at = 0;
+      toast(body.remove ? "Term removed. Due dates are worked out again." : `Saved: ${body.working_days} working days for pairs delivered from ${dayLabel(body.effective_from)}.`);
+      if (state.view === "payouts") loadList({ fresh: true });
+      return true;
+    } catch (err) {
+      $("termError").textContent = err.message;
+      return false;
+    } finally {
+      $("termConfirm").disabled = false;
+    }
+  }
+
+  $("termForm").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const days = $("term-days").value.trim();
+    if (!/^\d+$/.test(days)) { $("termError").textContent = "Fill in a whole number of working days."; return; }
+    if (!$("term-from").value) { $("termError").textContent = "Pick the delivery day the term starts on."; return; }
+    const from = $("term-from").value;
+    if (from < amsterdamToday() && !confirm(`Starting on ${dayLabel(from)} moves the due date of pairs already delivered since then. Go ahead?`)) return;
+    if (await saveTerms({ working_days: Number(days), effective_from: from, note: $("term-note").value.trim() })) $("termDialog").close();
+  });
+
+  $("termRows").addEventListener("click", (event) => {
+    const button = event.target.closest("button[data-term-remove]");
+    if (button && confirm("Remove this term? Pairs delivered in its period go back to the term before it.")) saveTerms({ remove: button.dataset.termRemove });
+  });
+
+  $("termCancel").addEventListener("click", () => $("termDialog").close());
 
   const DELIVERY_SOURCES = {
     aftership: "Delivery date from AfterShip",
@@ -2212,6 +2297,8 @@
   $("paymentSummary").addEventListener("click", (event) => {
     const check = event.target.closest("button[data-check-rompslomp]");
     if (check) return checkRompslomp(check);
+
+    if (event.target.closest("button[data-term-open]")) return openTerms();
 
     // A due chip filters on it; clicking the active one shows everything again.
     const dueChip = event.target.closest("button[data-due-chip]");
