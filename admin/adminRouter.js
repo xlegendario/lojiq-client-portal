@@ -50,7 +50,7 @@ import {
   runAction
 } from "./adminActions.js";
 import { PaymentError, followRompslompPayments, loadOpenPayments, markPaidByBankTransfer } from "./adminPayments.js";
-import { PayoutError, SHIPPING_FILTERS, loadPayouts, markUnitsPaid } from "./adminPayouts.js";
+import { PayoutError, SHIPPING_FILTERS, exportPayouts, loadPayoutRows, loadPayouts, markUnitsPaid } from "./adminPayouts.js";
 import { createForwardingStore, mountForwarding } from "./adminForwarding.js";
 import { createBolPagesStore, mountBolPages } from "./adminBolPages.js";
 import { createExternalSalesStore, mountExternalSales } from "./adminExternalSales.js";
@@ -71,7 +71,7 @@ import { createSelfBilling, mountSelfBilling } from "./adminSelfBilling.js";
 import { createPrivateStorage, createSelfBillingDocuments, mountSelfBillingDocuments } from "./selfBillingDocuments.js";
 import { BUCKET as AGREEMENT_BUCKET, createSellerAgreements, mountSellerAgreements } from "./sellerAgreement.js";
 import { createSupabaseRest } from "./externalSalesSync.js";
-import { PayoutTermError, createDeliveryLookup, createPayoutTerms, payoutWorkingDays, recordManualDelivery } from "./payoutDue.js";
+import { PayoutTermError, amsterdamDay, createDeliveryLookup, createPayoutTerms, payoutWorkingDays, recordManualDelivery } from "./payoutDue.js";
 import { createRompslomp } from "./externalSalesInvoicing.js";
 import { createPurchaseExpense } from "./purchaseExpense.js";
 import { mountAsiaDeal } from "./asiaDeal.js";
@@ -1799,6 +1799,64 @@ export function createAdminPortal({ usersJson, sessionSecret, airtableToken, air
       if (err instanceof PayoutError) return res.status(err.status).json({ error: err.message });
       console.error("[admin] payout mark paid failed:", err.message);
       res.status(502).json({ error: "Something went wrong while marking these paid. Check the units before trying again." });
+    }
+  });
+
+  // Payment Export (admin/sepaExport.js): the IBAN found per unit first, for the dialog.
+  router.post("/api/admin/payouts/sepa-preview", async (req, res) => {
+    try {
+      const rows = await loadPayoutRows(airtable, req.body?.ids, { openReturns: returns.openByUnit });
+      res.json({
+        ok: true,
+        today: amsterdamDay(new Date()),
+        rows: rows.map((row) => ({
+          id: row.id, item: row.item, amount: row.amount, status: row.status, reference_id: row.reference_id,
+          seller_key: row.seller_record_id, seller: row.seller, iban: row.iban, return: row.return || null
+        }))
+      });
+    } catch (err) {
+      if (err instanceof PayoutError) return res.status(err.status).json({ error: err.message });
+      console.error("[admin] payout export preview failed:", err.message);
+      res.status(502).json({ error: "The selected units could not be read." });
+    }
+  });
+
+  router.post("/api/admin/payouts/sepa-export", async (req, res) => {
+    try {
+      const markPaid = req.body?.mark_paid === true;
+      const result = await exportPayouts({
+        payments: req.body?.payments,
+        executionDate: text(req.body?.execution_date),
+        markPaid,
+        payAnyway: req.body?.pay_anyway === true,
+        airtable,
+        openReturns: returns.openByUnit,
+        today: amsterdamDay(new Date())
+      });
+
+      if (markPaid) cache.clear();
+      for (const unit of result.units) {
+        audit.record({
+          actor: req.admin,
+          action: markPaid ? "Payout exported and marked paid" : "Payout exported",
+          source: "units",
+          recordId: unit.id,
+          label: unit.item,
+          details: { seller: unit.seller, file: result.filename, transfers: result.count, total: result.total }
+        });
+      }
+
+      const amount = result.total.toLocaleString("nl-NL", { style: "currency", currency: "EUR" });
+      res.json({
+        ok: true,
+        xml: result.xml,
+        filename: result.filename,
+        message: `${result.count} transfer${result.count === 1 ? "" : "s"} (${amount}) in ${result.filename}${markPaid ? `; ${result.marked} unit${result.marked === 1 ? "" : "s"} marked Paid` : ""}.`
+      });
+    } catch (err) {
+      if (err instanceof PayoutError) return res.status(err.status).json({ error: err.message });
+      console.error("[admin] payout export failed:", err.message);
+      res.status(502).json({ error: "The export failed. Check the units before trying again: some may already be marked Paid." });
     }
   });
 

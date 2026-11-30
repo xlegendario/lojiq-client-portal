@@ -4,8 +4,8 @@
 // "To Pay", grouped per seller with their Payout Info, so it can be paid by
 // hand in the bank and then marked Paid here.
 //
-// No export and no IBAN parsing, on purpose: Dario pays each seller himself
-// and only needs the list, the amount and the payout details in one place.
+// Paid by hand in the bank, or (30-11-2026) through a SEPA file for ING
+// Zakelijk made from the selection (exportPayouts, admin/sepaExport.js).
 // Sellers Database is only read.
 //
 // Note: "To Pay" is set as soon as a unit is sold or allocated, before it has
@@ -18,6 +18,7 @@
 // the day it is due; units without a delivery yet have neither.
 
 import { addWorkingDays, amsterdamDay, termFor } from "./payoutDue.js";
+import { buildPain001, ibanFrom } from "./sepaExport.js";
 
 const text = (value) => (value === null || value === undefined ? "" : String(value).trim());
 const first = (value) => (Array.isArray(value) ? value[0] : value);
@@ -339,3 +340,103 @@ export async function markUnitsPaid({ ids, airtable, openReturns = null, note = 
 }
 
 export { PayoutError };
+
+// ---------------------------------------------------------------- SEPA export
+
+/** The payout rows of these units, as the list shows them, with the seller's IBAN. */
+export async function loadPayoutRows(airtable, ids, { openReturns = null } = {}) {
+  const clean = [...new Set((Array.isArray(ids) ? ids : []).map(text).filter((id) => /^rec[A-Za-z0-9]{14}$/.test(id)))];
+  if (!clean.length) throw new PayoutError("Select at least one unit.", 400);
+  if (clean.length > 500) throw new PayoutError("Export at most 500 units at once.", 400);
+
+  const found = new Map();
+  for (let i = 0; i < clean.length; i += 50) {
+    for (const [id, fields] of await airtable.byIds(UNIT_TABLE, clean.slice(i, i + 50), PAYOUT_FIELDS)) found.set(id, fields);
+  }
+  const missing = clean.find((id) => !found.has(id));
+  if (missing) throw new PayoutError("One of the selected units no longer exists. Refresh the list.", 404);
+
+  const records = clean.map((id) => ({ id, fields: found.get(id) }));
+  const sellers = await loadSellers(airtable, records.map((r) => first(r.fields["Seller ID"])));
+  const orderIds = await loadOrderIds(airtable, records.map((r) => first(r.fields["Unfulfilled Orders Log"])));
+  const rows = records.map((r) => {
+    const row = unitRow(r, sellers, orderIds);
+    row.status = text(r.fields["Payment Status"]);
+    row.iban = ibanFrom(row.seller.payout_info);
+    return row;
+  });
+
+  if (openReturns) {
+    const running = await openReturns(clean).catch(() => new Map());
+    for (const row of rows) if (running.has(row.id)) row.return = { number: `RET-${running.get(row.id).return_number}` };
+  }
+  return rows;
+}
+
+const cents = (n) => Math.round(Number(n) * 100);
+
+/*
+ * payments: [{ ids: [unit record ids], code }]. One id is a transfer for that
+ * unit, its description the ticket and the Item ID. Several ids are a bulk
+ * payment to one seller: the description is the code, and with markPaid the
+ * units get the Payment Note "total (code)", the way Dario writes it by hand.
+ * A single unit keeps its Payment Note.
+ *
+ * Returns the file and, with markPaid, marks every unit in it Paid.
+ */
+export async function exportPayouts({ payments, executionDate, markPaid = false, payAnyway = false, airtable, openReturns = null, today }) {
+  const list = Array.isArray(payments) ? payments : [];
+  if (!list.length) throw new PayoutError("Select at least one unit.", 400);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(text(executionDate)) || executionDate < today) throw new PayoutError("Pick a payment date from today on.", 400);
+
+  const ids = list.flatMap((p) => (Array.isArray(p.ids) ? p.ids : []));
+  if (new Set(ids).size !== ids.length) throw new PayoutError("A unit is in two payments.", 400);
+  const rows = new Map((await loadPayoutRows(airtable, ids, { openReturns })).map((row) => [row.id, row]));
+
+  for (const row of rows.values()) {
+    if (row.status !== "To Pay") throw new PayoutError(`${row.item} is not on To Pay anymore (${row.status || "empty"}). Refresh the list.`);
+    if (!row.iban) throw new PayoutError(`${row.item}: ${row.seller.name} has no valid IBAN in Payout Info.`, 400);
+    if (!(row.amount > 0)) throw new PayoutError(`${row.item} has no payout amount.`, 400);
+  }
+  const returning = [...rows.values()].filter((row) => row.return);
+  if (returning.length && !payAnyway) {
+    throw new PayoutError(`${returning.map((row) => `${row.item} (${row.return.number})`).join(", ")}: a return is still running. Tick "Pay anyway" to pay it regardless.`, 409);
+  }
+
+  const transfers = list.map((p) => {
+    const units = p.ids.map((id) => rows.get(text(id)));
+    const sum = Math.round(units.reduce((s, u) => s + cents(u.amount), 0)) / 100;
+    if (units.length === 1) {
+      const u = units[0];
+      return { units, note: "", endToEnd: u.item, amount: sum, name: u.seller.name, iban: u.iban, description: [u.reference_id, u.item].filter(Boolean).join(" ") };
+    }
+    const code = text(p.code).toUpperCase();
+    // The code Rompslomp's linking reads: 2-5 letters, the date, optional -n.
+    if (!/^[A-Z]{2,5}20\d{6}(-\d+)?$/.test(code)) throw new PayoutError(`Bulk payment to ${units[0].seller.name}: the code must be letters and a date, like MON20263011.`, 400);
+    if (new Set(units.map((u) => u.seller_record_id)).size > 1) throw new PayoutError("A bulk payment goes to one seller.", 400);
+    return { units, note: `${Number(sum.toFixed(2))} (${code})`, endToEnd: code, amount: sum, name: units[0].seller.name, iban: units[0].iban, description: code };
+  });
+
+  const stamp = new Date();
+  const messageId = `KCP-${stamp.toISOString().replace(/\D/g, "").slice(0, 14)}`;
+  const file = buildPain001({ messageId, createdAt: stamp, executionDate, payments: transfers });
+
+  let marked = 0;
+  if (markPaid) {
+    for (const t of transfers) {
+      for (const u of t.units) {
+        await airtable.update(UNIT_TABLE, u.id, { "Payment Status": "Paid", ...(t.note ? { "Payment Note": t.note } : {}) });
+        marked += 1;
+      }
+    }
+  }
+
+  return {
+    xml: file,
+    filename: `seller-payouts-${executionDate}-${messageId.slice(4)}.xml`,
+    count: transfers.length,
+    units: [...rows.values()].map((u) => ({ id: u.id, item: u.item, seller: u.seller.id })),
+    total: Math.round(transfers.reduce((s, t) => s + cents(t.amount), 0)) / 100,
+    marked
+  };
+}

@@ -1922,6 +1922,7 @@
 
     const selected = rows.length
       ? `<span class="selection"><strong>${rows.length}</strong> selected · <strong>${esc(money.format(money2(rows.reduce((sum, row) => sum + row.amount, 0))))}</strong>
+          ${kind === "payouts" ? `<button class="act run" type="button" data-sepa-export title="A SEPA file for ING Zakelijk: one transfer per unit, or per seller as a bulk payment">Payment Export</button>` : ""}
           <button class="act run" type="button" data-paid-selected="${kind}">Mark selected paid</button>
           <button class="act" type="button" data-clear-selected="${kind}">Clear</button></span>`
       : "";
@@ -2324,6 +2325,114 @@
     }
   }
 
+  /*
+   * Payment Export (30-11-2026): a SEPA file (pain.001) for ING Zakelijk ›
+   * import batch. One transfer per unit; per seller it can be one bulk
+   * payment with a Payment Note code instead, as with Mark paid. Sellers
+   * without an IBAN in Payout Info stay out of the file and stay selected.
+   */
+  async function openSepaExport(rows) {
+    if (!rows.length) return toast("Tick the units to pay first.");
+
+    let preview;
+    try {
+      preview = await api("/api/admin/payouts/sepa-preview", { method: "POST", body: JSON.stringify({ ids: rows.map((row) => row.id) }) });
+    } catch (err) {
+      return toast(err.message);
+    }
+
+    const groups = new Map();
+    for (const row of preview.rows) {
+      const key = row.seller_key || row.seller.id || row.seller.name;
+      if (!groups.has(key)) groups.set(key, { key, seller: row.seller, iban: row.iban, rows: [] });
+      groups.get(key).rows.push(row);
+    }
+    const list = [...groups.values()];
+    const payable = list.filter((g) => g.iban);
+    const left = list.filter((g) => !g.iban);
+    const offPay = preview.rows.filter((row) => row.status !== "To Pay");
+    const returning = preview.rows.filter((row) => row.return);
+
+    pending = { sepa: { groups: payable } };
+    const sumOf = (rs) => money2(rs.reduce((s, row) => s + row.amount, 0));
+    const units = payable.reduce((n, g) => n + g.rows.length, 0);
+    const codeOf = (g) => (paymentNote(g.rows[0], sumOf(g.rows)).match(/\(([^)]*)\)/) || [])[1] || "";
+
+    $("actionTitle").textContent = `Payment Export · ${units} ${units === 1 ? "unit" : "units"} · ${money.format(sumOf(payable.flatMap((g) => g.rows)))}`;
+    $("actionText").classList.remove("blocked");
+    $("actionText").textContent = "A SEPA file for ING Zakelijk (import batch), paid from Payout by Kickz Caviar B.V. Each transfer gets its own line on the statement, so Rompslomp can link it by its description.";
+
+    $("actionInputs").innerHTML =
+      `<label class="note" style="display:flex;gap:8px;align-items:center">Payment date <input class="input" type="date" id="sepaDate" value="${esc(preview.today)}" min="${esc(preview.today)}" style="width:auto"></label>` +
+      payable.map((g, i) => {
+        const sum = sumOf(g.rows);
+        const bulk = g.rows.length > 1
+          ? `<label class="note" style="display:flex;gap:8px;align-items:center;margin-top:6px;cursor:pointer"><input type="checkbox" id="sepaBulk${i}" data-sepa-bulk="${i}"> Bulk payment: one transfer of ${esc(money.format(sum))} with this code as Payment Note</label><input class="input" id="sepaCode${i}" maxlength="20" value="${esc(codeOf(g))}" style="display:none">`
+          : "";
+        return `<p class="note"><strong>${esc(g.seller.name)}</strong> · ${esc(g.iban.replace(/(.{4})/g, "$1 ").trim())} · ${g.rows.length} · ${esc(money.format(sum))}<br>${esc(g.rows.map((row) => [row.reference_id, row.item].filter(Boolean).join(" ")).join(", "))}</p>${bulk}`;
+      }).join("") +
+      (left.length ? `<p class="note" style="color:var(--bad, #d05050)">Not in the file, no IBAN in Payout Info: ${esc(left.map((g) => `${g.seller.name} (${g.rows.length}, ${money.format(sumOf(g.rows))}${g.seller.payout_info ? `: ${g.seller.payout_info.slice(0, 40)}` : ""})`).join("; "))}. They stay selected.</p>` : "") +
+      (offPay.length ? `<p class="note" style="color:var(--bad, #d05050)">Not on To Pay anymore: ${esc(offPay.map((row) => row.item).join(", "))}. Refresh the list first.</p>` : "") +
+      (returning.length ? `<label class="note" style="display:flex;gap:8px;align-items:center;cursor:pointer"><input type="checkbox" id="sepaPayAnyway"> Pay anyway: a return is still running for ${esc(returning.map((row) => `${row.item} (${row.return.number})`).join(", "))}</label>` : "") +
+      `<label class="note" style="display:flex;gap:8px;align-items:center;margin-top:10px;cursor:pointer"><input type="checkbox" id="sepaMarkPaid" checked> Mark these units Paid now</label>`;
+
+    $("actionError").textContent = "";
+    $("actionConfirm").textContent = "Download file";
+    $("actionConfirm").disabled = !payable.length || offPay.length > 0;
+    $("actionDialog").showModal();
+  }
+
+  $("actionInputs").addEventListener("change", (event) => {
+    const box = event.target.closest("input[data-sepa-bulk]");
+    if (!box) return;
+    const input = $(`sepaCode${box.dataset.sepaBulk}`);
+    input.style.display = box.checked ? "" : "none";
+    if (box.checked) input.focus();
+  });
+
+  async function submitSepaExport() {
+    const { groups } = pending.sepa;
+    const bulkCode = (i) => ($(`sepaBulk${i}`)?.checked ? ($(`sepaCode${i}`)?.value || "").trim().toUpperCase() : "");
+    const payments = [];
+    groups.forEach((g, i) => {
+      if (bulkCode(i)) payments.push({ ids: g.rows.map((row) => row.id), code: bulkCode(i) });
+      else if ($(`sepaBulk${i}`)?.checked) payments.push({ ids: g.rows.map((row) => row.id), code: "" });
+      else for (const row of g.rows) payments.push({ ids: [row.id] });
+    });
+    const markPaid = $("sepaMarkPaid").checked;
+
+    $("actionConfirm").disabled = true;
+    $("actionError").textContent = "";
+    try {
+      const result = await api("/api/admin/payouts/sepa-export", {
+        method: "POST",
+        body: JSON.stringify({ payments, execution_date: $("sepaDate").value, mark_paid: markPaid, pay_anyway: Boolean($("sepaPayAnyway")?.checked) })
+      });
+
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(new Blob([result.xml], { type: "application/xml" }));
+      link.download = result.filename;
+      document.body.appendChild(link);
+      link.click();
+      setTimeout(() => { URL.revokeObjectURL(link.href); link.remove(); }, 1000);
+
+      groups.forEach((g, i) => {
+        if (bulkCode(i)) rememberPrefix(g.rows[0], `0 (${bulkCode(i)})`);
+      });
+      const m = MONEY.payouts;
+      for (const g of groups) for (const row of g.rows) m.picked.delete(m.rowKey(row));
+
+      pending = null;
+      $("actionDialog").close();
+      toast(result.message);
+      if (markPaid) loadList({ fresh: true });
+      else { drawMoneyRows("payouts"); drawSelection("payouts"); }
+    } catch (err) {
+      $("actionError").textContent = err.message;
+      $("actionConfirm").disabled = false;
+    }
+  }
+
   async function submitMoneyPaid() {
     const { kind, batches } = pending.money;
     const m = MONEY[kind];
@@ -2378,6 +2487,8 @@
       state.due = state.due === dueChip.dataset.dueChip ? "all" : dueChip.dataset.dueChip;
       return filtersChanged();
     }
+
+    if (event.target.closest("button[data-sepa-export]")) return openSepaExport(pickedRows("payouts"));
 
     const paid = event.target.closest("button[data-paid-selected]");
     if (paid) return openMoneyPaid(paid.dataset.paidSelected, pickedRows(paid.dataset.paidSelected));
@@ -2716,6 +2827,7 @@
     if (!pending) return;
 
     if (pending.money) return submitMoneyPaid();
+    if (pending.sepa) return submitSepaExport();
 
     const { key, source, id, def } = pending;
     const input = {};
