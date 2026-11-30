@@ -573,6 +573,7 @@
     .due-chip.active { border-color: var(--primary); }
     .due-chip.overdue strong { color: var(--red); }
     .due-chip.today strong { color: var(--warning); }
+    .due-chip.nodate strong { color: var(--red); }
     .due-badge { font-variant-numeric: tabular-nums; white-space: nowrap; }
     .due-badge.overdue { color: var(--red); font-weight: 700; }
     .due-badge.today { color: var(--warning); font-weight: 700; }
@@ -779,6 +780,7 @@
             <option value="now">Due now (overdue or today)</option>
             <option value="week">Due this week</option>
             <option value="later">Delivered, due later</option>
+            <option value="nodate">Delivered, no date</option>
             <option value="undelivered">Not delivered yet</option>
           </select>
           <select class="select" id="payoutSort" aria-label="Sort sellers" hidden>
@@ -1024,7 +1026,7 @@
     state.unitType = params.get("type") || "";
     state.skus = params.getAll("sku").filter(Boolean);
     state.until = /^\d{4}-\d{2}-\d{2}$/.test(params.get("until") || "") ? params.get("until") : "";
-    state.due = ["now", "week", "later", "undelivered"].includes(params.get("due")) ? params.get("due") : "all";
+    state.due = ["now", "week", "later", "nodate", "undelivered"].includes(params.get("due")) ? params.get("due") : "all";
     state.payoutSort = params.get("sort") === "amount" ? "amount" : "due";
     state.skuMode = params.get("sku_mode") === "exclude" ? "exclude" : "include";
 
@@ -1739,8 +1741,10 @@
     return date.toISOString().slice(0, 10);
   }
 
+  // Delivered without a date: delivered before the dates start (01-11-2026),
+  // or marked delivered without AfterShip ever saying so. Due already.
   function dueBucket(row, today = amsterdamToday()) {
-    if (!row.due) return "undelivered";
+    if (!row.due) return row.shipping === "Delivered" ? "nodate" : "undelivered";
     if (row.due < today) return "overdue";
     if (row.due === today) return "today";
     if (row.due <= weekEnd(today)) return "week";
@@ -1751,6 +1755,7 @@
     now: ["overdue", "today"],
     week: ["overdue", "today", "week"],
     later: ["later"],
+    nodate: ["nodate"],
     undelivered: ["undelivered"]
   };
 
@@ -1792,7 +1797,7 @@
 
     if (kind === "payouts") {
       const today = amsterdamToday();
-      buckets = { overdue: { n: 0, total: 0 }, today: { n: 0, total: 0 }, week: { n: 0, total: 0 }, later: { n: 0, total: 0 }, undelivered: { n: 0, total: 0 } };
+      buckets = { overdue: { n: 0, total: 0 }, today: { n: 0, total: 0 }, week: { n: 0, total: 0 }, later: { n: 0, total: 0 }, nodate: { n: 0, total: 0 }, undelivered: { n: 0, total: 0 } };
       for (const row of matched) {
         row.bucket = dueBucket(row, today);
         buckets[row.bucket].n += 1;
@@ -1822,7 +1827,11 @@
       // Earliest due seller on top; sellers with nothing delivered last.
       for (const group of list) group.rows.sort(byDue);
       if (state.payoutSort === "amount") list.sort((a, b) => b.total - a.total);
-      else list.sort((a, b) => (a.firstDue || "9").localeCompare(b.firstDue || "9") || b.total - a.total);
+      else {
+        // Then sellers with only "Delivered, no date", then nothing delivered.
+        const key = (g) => g.firstDue || (g.rows.some((row) => row.bucket === "nodate") ? "8" : "9");
+        list.sort((a, b) => key(a).localeCompare(key(b)) || b.total - a.total);
+      }
     }
 
     return { groups: list, count: rows.length, total: money2(list.reduce((sum, group) => sum + group.total, 0)), buckets };
@@ -1860,7 +1869,7 @@
       return `<button class="due-chip ${key}${state.due === filter ? " active" : ""}" type="button" data-due-chip="${filter}" title="Show only these">${label} <strong>${esc(money.format(b.total))}</strong> <span>${b.n} ${b.n === 1 ? "unit" : "units"}</span></button>`;
     };
     const overview = buckets
-      ? `<div class="due-overview">${chip("overdue", "Overdue", "now")}${chip("today", "Due today", "now")}${chip("week", "Due later this week", "week")}${chip("later", "Due later", "later")}${chip("undelivered", "Not delivered yet", "undelivered")}<span title="Working days after the delivery day; weekends and Dutch public holidays do not count">Due = delivered + ${esc(String(MONEY.payouts.all?.working_days ?? ""))} working days</span></div>`
+      ? `<div class="due-overview">${chip("overdue", "Overdue", "now")}${chip("today", "Due today", "now")}${chip("week", "Due later this week", "week")}${chip("later", "Due later", "later")}${chip("nodate", "Delivered, no date", "nodate")}${chip("undelivered", "Not delivered yet", "undelivered")}<span title="Working days after the delivery day; weekends and Dutch public holidays do not count">Due = delivered + ${esc(String(MONEY.payouts.all?.working_days ?? ""))} working days</span></div>`
       : "";
 
     $("paymentSummary").innerHTML = overview + listed + follow + selected;
@@ -1997,7 +2006,7 @@
             ${track}
             <td class="date">${render("date", { value: row.date })}</td>
             <td class="date">${row.delivered ? `<span title="${esc(DELIVERY_SOURCES[row.delivered_source] || "")}">${esc(dayLabel(row.delivered))}</span>` : '<span class="dash">—</span>'}</td>
-            <td class="date">${row.due ? `<span class="due-badge ${row.bucket || dueBucket(row)}">${esc(dayLabel(row.due))}</span>` : '<span class="dash">—</span>'}</td>
+            <td class="date">${row.due ? `<span class="due-badge ${row.bucket || dueBucket(row)}">${esc(dayLabel(row.due))}</span>` : row.shipping === "Delivered" ? '<span class="due-badge overdue" title="Delivered, but no delivery date: before 01-11-2026 or marked delivered by hand">no date</span>' : '<span class="dash">—</span>'}</td>
           </tr>`;
         }
 
