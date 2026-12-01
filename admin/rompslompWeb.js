@@ -239,14 +239,17 @@ export function searchFor(row) {
 }
 
 /** The web's row for the planned document, or why there is none. */
-export function choosePick(rows, row) {
+// twins: how many documents of this run look exactly like this one (same
+// text, date and amount; several pairs on one deal), taken: the ones already chosen.
+export function choosePick(rows, row, { twins = 1, taken = new Set() } = {}) {
   const t = row.target;
   const expected = round2(t.kind === "invoice" ? t.open : -row.amount);
   const fit = rows.filter((r) => t.kind === "invoice"
     ? r.number === t.number
     : (r.label === t.number || r.label.startsWith(`${t.number} `) || r.label.startsWith(`${t.number},`)) && r.date === t.date);
-  if (fit.length !== 1) return { error: `${fit.length} rows for ${t.number} on the web` };
-  const pick = fit[0];
+  if (fit.length !== twins) return { error: `${fit.length} rows for ${t.number} on the web` };
+  const pick = fit.find((r) => !taken.has(r.id));
+  if (!pick) return { error: `no row left for ${t.number} on the web` };
   if (!/^Nog niet betaald/i.test(pick.status)) return { error: `${t.number} shows "${pick.status || "no status"}" on the web` };
   if (pick.amount == null || cents(pick.amount) !== cents(expected)) return { error: `${t.number} is € ${pick.amount} on the web, expected € ${expected.toFixed(2)}` };
   return { pick };
@@ -296,7 +299,7 @@ export async function loadLookups({ airtable, payments }) {
   const first = (v) => text(Array.isArray(v) ? v[0] : v);
   for (const code of codes) {
     const rows = await all("Inventory Units", `FIND(${quote(code)},{Payment Note}&'')`,
-      ["Item ID", "Payment Note", "Final Purchase Price", "Unfulfilled Orders Log", "Member WTB ID", "External Deal ID"]);
+      ["Item ID", "Payment Note", "Final Purchase Price", "Unfulfilled Orders Log", "Member WTB ID", "External Deal ID", "External Sales Log"]);
     // "2655 (AKA20261805)" or the bare code; "AKA20260808" must not take "AKA20260808-1".
     const exact = rows.filter((r) => new RegExp(`\\(${code}\\)|^${code}$`).test(text(r.fields?.["Payment Note"])));
 
@@ -309,9 +312,19 @@ export async function loadLookups({ airtable, payments }) {
         orderIds.set(r.id, text(r.fields?.["Order ID"]));
       }
     }
+    // Partner stock sold on an External Sale has its deal only on the linked
+    // External Sales Log row: "Purchase Order EXTD-x", one per pair.
+    const esl = [...new Set(exact.filter((r) => !text(r.fields?.["External Deal ID"])).map((r) => first(r.fields["External Sales Log"])).filter(Boolean))];
+    const dealIds = new Map();
+    for (let i = 0; i < esl.length; i += 40) {
+      const chunk = esl.slice(i, i + 40);
+      for (const r of await all("External Sales Log", `OR(${chunk.map((id) => `RECORD_ID()=${quote(id)}`).join(",")})`, ["External Deal ID"])) {
+        dealIds.set(r.id, text(r.fields?.["External Deal ID"]));
+      }
+    }
     paymentCode.set(code, exact.map((r) => {
       const f = r.fields || {};
-      const orderId = orderIds.get(first(f["Unfulfilled Orders Log"])) || first(f["Member WTB ID"]) || text(f["External Deal ID"]);
+      const orderId = orderIds.get(first(f["Unfulfilled Orders Log"])) || first(f["Member WTB ID"]) || text(f["External Deal ID"]) || dealIds.get(first(f["External Sales Log"])) || "";
       return { unit: text(f["Item ID"]), orderId, price: Number(f["Final Purchase Price"] || 0) };
     }));
   }
@@ -378,9 +391,13 @@ export async function runLinking({ deps, dry = true, verify = false, limit = Inf
   async function bookMany(row, payment) {
     if (bulkStopped) throw new Mismatch(`not tried: ${bulkStopped}`);
     const picks = [];
+    const taken = new Set();
+    const look = (x) => `${x.number}|${x.date}|${cents(x.total)}`;
     for (const item of row.target.items) {
-      const choice = choosePick(await web.pick("expense", payment.id, item.number, "all"), { amount: -item.total, target: item });
+      const twins = row.target.items.filter((x) => look(x) === look(item)).length;
+      const choice = choosePick(await web.pick("expense", payment.id, item.number, "all"), { amount: -item.total, target: item }, { twins, taken });
       if (!choice.pick) throw new Mismatch(`${row.target.number}: ${choice.error}`);
+      taken.add(choice.pick.id);
       picks.push({ item, pick: choice.pick });
     }
     if (verify) return { ok: true };

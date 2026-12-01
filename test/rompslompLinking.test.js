@@ -319,3 +319,45 @@ test("no invoice number: a month left out is found back, a known customer goes o
   assert.equal(plan.review.length, 1);
   assert.equal(plan.skipped["incoming without a reference"], 1);
 });
+
+test("partner pairs on one External Sale: one open expense per pair, the same prices, nothing left over", () => {
+  const docs = indexDocuments({
+    invoices: [],
+    expenses: [
+      expense(1, "Purchase Order EXTD-000144", 60, "Zhuoyi"), expense(2, "Purchase Order EXTD-000144", 60, "Zhuoyi"),
+      expense(3, "Purchase Order EXTD-000150", 60, "Zhuoyi"),
+      expense(4, "Purchase Order EXTD-000160", 60, "Zhuoyi"), expense(5, "Purchase Order EXTD-000160", 60, "Zhuoyi"), expense(6, "Purchase Order EXTD-000160", 60, "Zhuoyi")
+    ],
+    unpaidExpenseIds: new Set([1, 2, 3, 4, 5, 6])
+  });
+  const p = (id, amount, code) => pay(id, amount, `Naam: DongyiOmschrijving: ${code}IBAN: DK22`);
+  const units = (...list) => list.map(([orderId, price], i) => ({ unit: `PCS-${i}`, orderId, price }));
+  const plan = planLinks({
+    payments: [p(1, -120, "MO20261411"), p(2, -120, "MO20261412"), p(3, -120, "MO20261413")],
+    allPayments: [],
+    docs,
+    lookups: { paymentCode: new Map([
+      ["MO20261411", units(["EXTD-000144", 60], ["EXTD-000144", 60])],
+      ["MO20261412", units(["EXTD-000150", 60], ["EXTD-000150", 60])],
+      ["MO20261413", units(["EXTD-000160", 60], ["EXTD-000160", 60])]
+    ]) }
+  });
+  assert.deepEqual(plan.link.map((r) => r.payment_id), [1]);
+  assert.deepEqual(plan.link[0].target.items.map((t) => t.id).sort(), [1, 2]);
+  const why = new Map(plan.review.map((r) => [r.payment_id, r.reason]));
+  assert.match(why.get(2), /2 units on EXTD-000150 .*open expenses are € 60.00$/);
+  assert.match(why.get(3), /2 units on EXTD-000160 .*€ 60.00 \/ 60.00 \/ 60.00/);
+});
+
+test("twin expenses on the web: each pair takes its own row", () => {
+  const row = (id) => ({ id, label: "Purchase Order EXTD-000144", date: "2026-11-03", status: "Nog niet betaald", amount: 60 });
+  const item = { amount: -60, target: { kind: "expense", number: "Purchase Order EXTD-000144", date: "2026-11-03" } };
+  const rows = [row("a"), row("b")];
+  assert.match(choosePick(rows, item).error, /2 rows/);
+  const taken = new Set();
+  const first = choosePick(rows, item, { twins: 2, taken }).pick.id;
+  taken.add(first);
+  const second = choosePick(rows, item, { twins: 2, taken }).pick.id;
+  assert.notEqual(first, second);
+  assert.match(choosePick(rows, item, { twins: 3 }).error, /2 rows/);
+});

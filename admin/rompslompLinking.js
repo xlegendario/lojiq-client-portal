@@ -237,6 +237,22 @@ export function planLinks({ payments = [], allPayments = [], docs, lookups = {} 
     return { target: expenseTarget(open[0], label) };
   };
 
+  // The open expenses with this line text for these prices, one per price:
+  // all of them open, and no open one left over (that would be a guess).
+  const checkExpenses = (label, prices) => {
+    if (prices.length === 1) {
+      const r = checkExpense({ amount: -prices[0] }, label);
+      return r.target ? { targets: [r.target] } : r;
+    }
+    const found = docs.byLine.get(label) || [];
+    if (!found.length) return { error: `no expense "${label}"` };
+    const open = found.filter((e) => docs.unpaidExpenseIds.has(e.id));
+    const want = prices.map((x) => cents(x)).sort((a, b) => a - b).join(",");
+    const have = open.map((e) => cents(expenseTotal(e))).sort((a, b) => a - b).join(",");
+    if (want !== have) return { error: `${prices.length} units on ${label.replace("Purchase Order ", "")} (€ ${prices.map((x) => round2(x).toFixed(2)).join(" / ")}), its open expenses are € ${open.map((e) => expenseTotal(e).toFixed(2)).join(" / ") || "none"}` };
+    return { targets: open.map((e) => expenseTarget(e, label)) };
+  };
+
   // Every document claimed by one payment only; a second claim sends both to review.
   const claims = new Map();
 
@@ -387,21 +403,22 @@ export function planLinks({ payments = [], allPayments = [], docs, lookups = {} 
       if (short < 0 || short > BULK_DIFFERENCE_MAX) { toReview(p, `Payment Note ${code}: ${units.length} units add up to € ${sum.toFixed(2)}, the payment is € ${round2(-amount).toFixed(2)}`); continue; }
       const noOrder = units.filter((u) => !u.orderId);
       if (noOrder.length) { toReview(p, `Payment Note ${code}: no order for ${noOrder.slice(0, 5).map((u) => u.unit).join(", ")}`); continue; }
-      const ids = units.map((u) => u.orderId);
-      if (new Set(ids).size !== ids.length) { toReview(p, `Payment Note ${code}: two units on one order`); continue; }
+      const ids = [...new Set(units.map((u) => u.orderId))];
       // A Payment Note moved to another pair after a return comes with a swap on
       // Kruisposten ("Kruispost ORD-new/ORD-old"); the bank would then pay the
       // new pair twice, so such a payment is Dario's.
       const swapped = ids.filter((id) => swaps.has(id));
       if (swapped.length) { toReview(p, `Payment Note ${code}: ${swapped.join(", ")} took part in a return swap`); continue; }
 
-      // Every unit's own purchase, open, for the unit's price.
+      // Every unit's own purchase, open, for the unit's price. Several units on
+      // one deal (partner stock on an External Sale: "Purchase Order EXTD-x"
+      // once per pair) need exactly as many open expenses, with the same prices.
       const items = [];
       let error = "";
-      for (const u of units) {
-        const r = checkExpense({ ...p, amount: -u.price }, `Purchase Order ${u.orderId}`);
-        if (!r.target) { error = r.error; break; }
-        items.push(r.target);
+      for (const id of ids) {
+        const r = checkExpenses(`Purchase Order ${id}`, units.filter((u) => u.orderId === id).map((u) => u.price));
+        if (!r.targets) { error = r.error; break; }
+        items.push(...r.targets);
       }
       if (error) { toReview(p, `Payment Note ${code}: ${error}`); continue; }
       const contacts = [...new Set(items.map((t) => t.contact))];
