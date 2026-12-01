@@ -5,7 +5,7 @@
 //   GET  /api/admin/rompslomp-linking/runs      the last runs, short
 //   GET  /api/admin/rompslomp-linking/runs/:id  one run in full
 //   GET  /api/admin/rompslomp-linking/last.xlsx a run as Excel (?id=)
-//   POST /api/internal/rompslomp/link           {dry, verify, limit, rules}  x-kc-secret
+//   POST /api/internal/rompslomp/link           {dry, verify, limit, rules, ids}  x-kc-secret
 //   GET  /api/internal/rompslomp/link           the run going on, or the last one
 //
 // Every run is kept in Supabase (rompslomp_link_runs), saved as it goes, so a
@@ -84,7 +84,7 @@ export function mountRompslompLinking(router, { deps, db = null, internalSecret 
     await db.patch(`rompslomp_link_runs?id=eq.${id}`, out);
   };
 
-  function start({ dry = true, verify = false, limit = Infinity, rules = null, by = "" } = {}) {
+  function start({ dry = true, verify = false, limit = Infinity, rules = null, ids = null, by = "" } = {}) {
     if (running) return running;
     running = { started: new Date().toISOString(), dry, verify, by, id: null };
     const job = running;
@@ -97,7 +97,7 @@ export function mountRompslompLinking(router, { deps, db = null, internalSecret 
         job.id = row?.id || null;
       }
       const result = await runLinking({
-        deps, dry, verify, limit, rules,
+        deps, dry, verify, limit, rules, ids,
         log: (m) => console.log("[rompslomp linking]", m),
         progress: (state) => save(job.id, state)
       });
@@ -197,7 +197,9 @@ export function mountRompslompLinking(router, { deps, db = null, internalSecret 
     const body = req.body || {};
     const limit = Number(body.limit) > 0 ? Number(body.limit) : Infinity;
     const rules = Array.isArray(body.rules) && body.rules.length ? body.rules.map(text) : null;
-    const job = start({ dry: body.dry !== false, verify: body.verify === true, limit, rules, by: text(body.by) || "Script" });
+    // ids: only these Rompslomp payments (a trial on chosen ones).
+    const ids = Array.isArray(body.ids) && body.ids.length ? body.ids.map(text) : null;
+    const job = start({ dry: body.dry !== false, verify: body.verify === true, limit, rules, ids, by: text(body.by) || "Script" });
     res.json({ ok: true, started: job.started, dry: job.dry, verify: job.verify });
   });
 

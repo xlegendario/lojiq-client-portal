@@ -337,7 +337,7 @@ export async function loadLookups({ airtable, payments }) {
  * deps: rompslomp (createRompslomp: read), web (createRompslompWeb), airtable (select)
  */
 // verify: look everything up on the web (login, payment, document) but book nothing.
-export async function runLinking({ deps, dry = true, verify = false, limit = Infinity, rules = null, log = () => {}, progress = async () => {} }) {
+export async function runLinking({ deps, dry = true, verify = false, limit = Infinity, rules = null, ids = null, log = () => {}, progress = async () => {} }) {
   const report = (state) => Promise.resolve().then(() => progress(state)).catch((err) => log(`progress not saved: ${err.message}`));
   const { rompslomp, web, airtable } = deps;
   const started = Date.now();
@@ -372,6 +372,7 @@ export async function runLinking({ deps, dry = true, verify = false, limit = Inf
 
   const wanted = plan.link
     .filter((r) => !rules || rules.includes(r.rule))
+    .filter((r) => !ids || ids.includes(String(r.payment_id)))
     .sort((a, b) => RULE_ORDER.indexOf(a.rule) - RULE_ORDER.indexOf(b.rule) || a.paid_at.localeCompare(b.paid_at));
 
   const linked = [];
