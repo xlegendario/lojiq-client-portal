@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { expenseTotal, indexDocuments, invoiceNumbersIn, namesMatch, parseBankLine, paymentCodesIn, planLinks, sneakerAskOrderNumber, KRUISPOSTEN_PATH, ING_PATH } from "../admin/rompslompLinking.js";
 import { choosePick, modalBody, parsePaymentRows, parsePickRows, runLinking, searchFor, webAmount } from "../admin/rompslompWeb.js";
 
+const cents = (n) => Math.round(Number(n) * 100);
 const line = (description, ex, vat = 0, qty = 1) => ({ description, price_without_vat: String(ex), vat_amount: String(vat), quantity: String(qty), price_with_vat: String(ex + vat) });
 const invoice = (id, number, open, contact, description = "") => ({ id, invoice_number: number, open_amount: String(open), cached_contact: { name: contact }, description, date: "2026-10-15" });
 const expense = (id, label, total, contact, date = "2026-11-03") => ({ id, date, cached_contact: { name: contact }, invoice_lines: [line(label, total)] });
@@ -250,6 +251,39 @@ test("a bulk payment is booked purchase by purchase, and stops when Rompslomp bo
   assert.equal(bad.linked.length, 0);
   assert.deepEqual(greedy.booked, ["701"]);
   assert.match(bad.failed[0].reason, /booked 0 of 2/);
+
+  // Rompslomp answers a part booking without nextMutation(): the amount left decides.
+  const quiet = make((left, e) => left + (e === "701" ? 100 : 155));
+  let qLeft = -255;
+  quiet.web.book = async (id, what) => { quiet.booked.push(what.expenseId); qLeft += what.expenseId === "701" ? 100 : 155; return { ok: false, body: "<form>" }; };
+  quiet.web.payments = async () => (cents(qLeft) ? [{ id: "50", date: "2026-11-12", amount: -255, left: qLeft, description: bankText }] : []);
+  const q = await runLinking({ deps: { rompslomp, web: quiet.web, airtable }, dry: false });
+  assert.equal(q.linked.length, 1);
+  assert.deepEqual(quiet.booked, ["701", "702"]);
+
+  // Stopped half-way: ORD-1 is paid and the payment has ORD-2 left; only ORD-2 is booked.
+  const resumed = [];
+  let rLeft = -155;
+  const half = {
+    configured: true,
+    payments: async () => (cents(rLeft) ? [{ id: "50", date: "2026-11-12", amount: -255, left: rLeft, description: bankText }] : []),
+    pick: async (kind, id, q) => [
+      { id: "701", date: "2026-05-01", label: "Purchase Order ORD-1", status: "Betaald", amount: 100 },
+      { id: "702", date: "2026-05-02", label: "Purchase Order ORD-2", status: "Nog niet betaald", amount: 155 }
+    ].filter((r) => r.label === q),
+    book: async (id, what) => { resumed.push(what.expenseId); rLeft += 155; return { ok: false, body: "" }; }
+  };
+  const r = await runLinking({ deps: { rompslomp, web: half, airtable }, dry: false });
+  assert.equal(r.linked.length, 1);
+  assert.deepEqual(resumed, ["702"]);
+
+  // Half-way, but not by the first purchases: left alone.
+  rLeft = -100;
+  resumed.length = 0;
+  const odd = await runLinking({ deps: { rompslomp, web: half, airtable }, dry: false });
+  assert.equal(odd.linked.length, 0);
+  assert.deepEqual(resumed, []);
+  assert.match(odd.failed[0].reason, /not the first purchases/);
 });
 
 test("a run is kept in Supabase as it goes, and its list comes back as Excel", async () => {

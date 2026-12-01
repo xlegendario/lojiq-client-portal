@@ -391,11 +391,26 @@ export async function runLinking({ deps, dry = true, verify = false, limit = Inf
   let bulkStopped = "";
   async function bookMany(row, payment) {
     if (bulkStopped) throw new Mismatch(`not tried: ${bulkStopped}`);
+    const look = (x) => `${x.number}|${x.date}|${cents(x.total)}`;
+    // A run stopped half-way: the first purchases are paid and add up to
+    // exactly what this payment already booked; the rest is still open.
+    const booked = round2(Number(row.amount) - Number(payment.left));
+    let start = 0;
+    if (cents(booked) !== 0) {
+      let sum = 0;
+      while (start < row.target.items.length && cents(sum) < cents(-booked)) sum = round2(sum + row.target.items[start++].total);
+      if (cents(sum) !== cents(-booked)) throw new Mismatch(`${row.target.number}: € ${-booked} already booked, not the first purchases`);
+      for (const item of row.target.items.slice(0, start)) {
+        if (row.target.items.filter((x) => look(x) === look(item)).length > 1) throw new Mismatch(`${row.target.number}: ${item.number} booked half-way, it has a twin`);
+        const rows = (await web.pick("expense", payment.id, item.number, "all")).filter((r) => r.label === item.number && r.date === item.date);
+        if (rows.length !== 1 || /^Nog niet betaald/i.test(rows[0].status)) throw new Mismatch(`${row.target.number}: € ${-booked} already booked, but ${item.number} is not paid`);
+      }
+    }
+    const rest = row.target.items.slice(start);
     const picks = [];
     const taken = new Set();
-    const look = (x) => `${x.number}|${x.date}|${cents(x.total)}`;
-    for (const item of row.target.items) {
-      const twins = row.target.items.filter((x) => look(x) === look(item)).length;
+    for (const item of rest) {
+      const twins = rest.filter((x) => look(x) === look(item)).length;
       const choice = choosePick(await web.pick("expense", payment.id, item.number, "all"), { amount: -item.total, target: item }, { twins, taken });
       if (!choice.pick) throw new Mismatch(`${row.target.number}: ${choice.error}`);
       taken.add(choice.pick.id);
@@ -404,13 +419,15 @@ export async function runLinking({ deps, dry = true, verify = false, limit = Inf
     if (verify) return { ok: true };
     let left = payment.left;
     for (const [i, { item, pick }] of picks.entries()) {
-      const result = await web.book(payment.id, { expenseId: pick.id });
+      await web.book(payment.id, { expenseId: pick.id });
+      // Rompslomp answers a part booking with the form again, not with
+      // nextMutation(): what the payment has left to book is the proof.
       const now = (await web.payments(WEB_ACCOUNT[row.account], searchFor(row))).find((r) => r.id === payment.id);
       // Paid short: the last purchase takes what is left and stays open for the difference.
       const expected = Math.min(0, round2(left + item.total));
-      if (!result.ok || (expected !== 0 && !now) || cents(now?.left ?? 0) !== cents(expected)) {
+      if ((expected !== 0 && !now) || cents(now?.left ?? 0) !== cents(expected)) {
         bulkStopped = `bulk booking stopped after ${row.reference}`;
-        throw new RompslompWebError(`${row.reference}: booked ${i} of ${picks.length}, then ${item.number} left € ${now?.left ?? 0} to book, expected € ${expected.toFixed(2)}. Check this payment in Rompslomp.`);
+        throw new RompslompWebError(`${row.reference}: booked ${start + i} of ${row.target.items.length}, then ${item.number} left € ${now?.left ?? 0} to book, expected € ${expected.toFixed(2)}. Check this payment in Rompslomp.`);
       }
       left = expected;
     }
@@ -430,7 +447,9 @@ export async function runLinking({ deps, dry = true, verify = false, limit = Inf
           .filter((r) => r.date === row.paid_at && cents(r.amount) === cents(row.amount) && sameText(r.description, row.description));
         if (found.length !== 1) throw new Mismatch(`${found.length} matching payments on the web`);
         const payment = found[0];
-        if (payment.left == null || cents(payment.left) !== cents(row.amount)) throw new Mismatch(`the payment has € ${payment.left} left to book on the web`);
+        // A bulk payment may be half-way from a stopped run; bookMany checks that.
+        const partly = row.target.kind === "expenses" && payment.left != null && Math.sign(payment.left) === Math.sign(row.amount) && Math.abs(payment.left) < Math.abs(row.amount);
+        if (payment.left == null || (cents(payment.left) !== cents(row.amount) && !partly)) throw new Mismatch(`the payment has € ${payment.left} left to book on the web`);
 
         let result;
         if (row.target.kind === "expenses") {
