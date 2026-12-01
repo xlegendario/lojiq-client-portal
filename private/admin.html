@@ -773,9 +773,10 @@
             </div>
           </div>
           <select class="select" id="kindFilter" aria-label="What to show" hidden>
-            <option value="all">Store orders and member WTBs</option>
+            <option value="all">Store orders, member WTBs and labels</option>
             <option value="store">Store orders</option>
             <option value="mwtb">Member WTBs</option>
+            <option value="labels">Label invoices</option>
           </select>
           <div class="layout-tabs" id="payoutLayout" role="tablist" hidden>
             <button type="button" role="tab" data-layout="schedule">Payment Schedule</button>
@@ -1056,7 +1057,7 @@
     state.storeMode = params.get("mode") === "exclude" ? "exclude" : "include";
     state.buyer = params.get("buyer") || "";
     state.q = params.get("q") || "";
-    state.kind = ["store", "mwtb"].includes(params.get("kind")) ? params.get("kind") : "all";
+    state.kind = ["store", "mwtb", "labels"].includes(params.get("kind")) ? params.get("kind") : "all";
     state.shipping = ["shipped", "delivered", "shipped_or_delivered", "not_shipped"].includes(params.get("shipping")) ? params.get("shipping") : "all";
     state.unitType = params.get("type") || "";
     state.skus = params.getAll("sku").filter(Boolean);
@@ -1170,7 +1171,7 @@
 
     // Forwarding Payments lives on the Forward Service page; a plain link.
     $("navMoney").insertAdjacentHTML("beforeend", `<a class="nav-item" href="/admin/forwarding?view=payments">Forwarding Payments${navCount("money/forwarding_payments")}</a><a class="nav-item" href="/admin/forwarding?view=partner-payouts">Partner Payouts</a>` +
-      `<a class="nav-item" href="/admin/mollie-payouts">Mollie Payouts</a><a class="nav-item" href="/admin/collective-invoices">Collective Invoices</a><a class="nav-item" href="/admin/self-billing">Self-billing</a><a class="nav-item" href="/admin/woovin-payouts">Woovin Payouts</a>`);
+      `<a class="nav-item" href="/admin/mollie-payouts">Mollie Payouts</a><a class="nav-item" href="/admin/collective-invoices">Collective Invoices</a><a class="nav-item" href="/admin/collective-invoices?view=labels">Label Invoices</a><a class="nav-item" href="/admin/self-billing">Self-billing</a><a class="nav-item" href="/admin/woovin-payouts">Woovin Payouts</a>`);
 
     document.querySelectorAll("[data-nav-count]").forEach((el) => {
       el.textContent = navCountText(el.dataset.navCount);
@@ -2172,7 +2173,7 @@
           ${box}
           <td class="image">${render("image", { value: row.picture })}</td>
           <td class="id">${render("id", { value: row.label })}</td>
-          <td><span class="kind">${row.source === "store" ? "Order" : "WTB"}</span></td>
+          <td><span class="kind">${row.source === "store" ? "Order" : row.source === "labels" ? "Labels" : "WTB"}</span></td>
           <td>${render("text", { value: row.number })}</td>
           <td>${row.invoice ? `<span class="copy-cell">${render("text", { value: row.invoice })}${copyButton(row.invoice, "Invoice number")}</span>` : '<span class="dash">—</span>'}</td>
           <td>${render("text", { value: row.product })}</td>

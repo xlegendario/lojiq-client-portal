@@ -238,6 +238,9 @@ const adminPortal = createAdminPortal({
     invoiceReplyTo: EXTERNAL_INVOICE_REPLY_TO,
     // Woovin payouts check every row against Woovin itself (read-only).
     woovinToken: process.env.WOOVIN_API_TOKEN || "",
+    // Label invoices check every label with Sendcloud (read-only).
+    sendcloudPublicKey: process.env.SENDCLOUD_PUBLIC_KEY || "",
+    sendcloudSecretKey: process.env.SENDCLOUD_SECRET_KEY || "",
     // Last day of a filed VAT period; a later sale before it is invoiced today.
     booksClosedUntil: process.env.BOOKS_CLOSED_UNTIL || ""
   },

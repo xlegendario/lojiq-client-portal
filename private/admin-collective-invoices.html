@@ -210,6 +210,15 @@
     .result { background: var(--panel); border: 1px solid var(--toast-border); border-radius: 10px; padding: 12px 16px; }
     .result ul { margin: 8px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
     .off { color: var(--warning); margin-top: 8px; }
+    .tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border); }
+    .tab { height: 34px; padding: 0 14px; border: 0; border-bottom: 2px solid transparent; background: none; cursor: pointer; font-weight: 700; color: var(--muted); }
+    .tab[aria-selected="true"] { color: var(--strong); border-bottom-color: var(--primary); }
+    .tab:hover { color: var(--text); }
+    .view { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+    tbody tr[data-label] { cursor: pointer; }
+    tbody tr.blocked td { color: var(--muted); cursor: default; }
+    .note { color: var(--warning); font-size: 12px; }
+    h2.section { margin: 10px 0 0; font-size: 14px; }
 
     /* Same foot as the main admin page: who is signed in, the theme switch
        and Log out. Without it those two disappear the moment you open a tab
@@ -291,6 +300,12 @@
         <h1>Collective Invoices</h1>
       </div>
 
+      <div class="tabs" role="tablist">
+        <button class="tab" type="button" role="tab" data-view="pairs" aria-selected="true">Pairs (self-billing)</button>
+        <button class="tab" type="button" role="tab" data-view="labels" aria-selected="false">Labels</button>
+      </div>
+
+      <section class="view" id="pairsView">
       <p class="sub" style="margin:0;max-width:820px">
         Stores on self-billing invoice us themselves once a month, so their pairs get no invoice of ours when they ship.
         Tick the pairs of a month and book them here: one Rompslomp invoice per VAT route, dated the last day of that month,
@@ -338,6 +353,64 @@
           </tbody>
         </table>
       </div>
+      </section>
+
+      <section class="view" id="labelsView" hidden>
+      <p class="sub" style="margin:0;max-width:820px">
+        The shipping labels we paid for a store, invoiced on to it once a month at its Label Price DPD / UPS in Merchants (excl. VAT).
+        A label is the tracking number on the store's order, checked with Sendcloud: cancelled labels, labels before the store's
+        Label Invoicing Start and labels already invoiced are left out. One Rompslomp invoice on Verzendingen, dated the last day of the month:
+        0% reverse charged for a store outside the Netherlands, 21% for a Dutch one. It then stays in Open Payments until it is paid.
+        Nothing is mailed: open the PDF and send it.
+      </p>
+
+      <div class="filters">
+        <select class="select" id="labelStore" aria-label="Store"></select>
+        <select class="select" id="labelMonth" aria-label="Labels up to the end of"></select>
+        <button class="btn" type="button" id="labelReload">Reload from Sendcloud</button>
+        <span class="count" id="labelCount"></span>
+      </div>
+
+      <div class="totals" id="labelTotals"></div>
+
+      <div class="actionbar">
+        <button class="btn primary" type="button" id="labelBook" disabled>Invoice labels</button>
+        <span class="sub" id="labelHint"></span>
+      </div>
+
+      <div class="result" id="labelResult" hidden></div>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th class="check"><input type="checkbox" id="labelTickAll" aria-label="Tick every label"></th>
+              <th>Label made</th>
+              <th>Carrier</th>
+              <th>Tracking</th>
+              <th>Orders</th>
+              <th>Order status</th>
+              <th>Sendcloud</th>
+              <th class="money">Price excl. VAT</th>
+              <th>Note</th>
+            </tr>
+          </thead>
+          <tbody id="labelRows">
+            <tr><td class="empty" colspan="9">Loading…</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h2 class="section">Earlier label invoices</h2>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>Invoice</th><th>Date</th><th>Period</th><th class="money">Labels</th><th class="money">Amount</th><th>Payment</th><th>PDF</th></tr>
+          </thead>
+          <tbody id="labelInvoices"><tr><td class="empty" colspan="7">—</td></tr></tbody>
+        </table>
+      </div>
+      </section>
     </main>
   </div>
 
@@ -429,7 +502,7 @@
       $("navMoney").innerHTML = finance.map(link).join("") +
         `<a class="nav-item" href="/admin/forwarding?view=payments">Forwarding Payments ${navCount("money/forwarding_payments")}</a><a class="nav-item" href="/admin/forwarding?view=partner-payouts">Partner Payouts</a>` +
         `<a class="nav-item" href="/admin/mollie-payouts">Mollie Payouts</a>` +
-        `<a class="nav-item active" href="/admin/collective-invoices">Collective Invoices</a><a class="nav-item" href="/admin/self-billing">Self-billing</a><a class="nav-item" href="/admin/woovin-payouts">Woovin Payouts</a>`;
+        `<a class="nav-item active" href="/admin/collective-invoices">Collective Invoices</a><a class="nav-item" href="/admin/collective-invoices?view=labels">Label Invoices</a><a class="nav-item" href="/admin/self-billing">Self-billing</a><a class="nav-item" href="/admin/woovin-payouts">Woovin Payouts</a>`;
 
       document.querySelectorAll("[data-nav-count]").forEach((el) => {
         const n = navCounts[el.dataset.navCount];
@@ -458,7 +531,7 @@
 
     /* ---------------- list ---------------- */
 
-    const PILL = { Fulfilled: "good", Delivered: "good", Shipped: "move", "Ready to Ship": "move", Cancelled: "bad", Returned: "bad" };
+    const PILL = { Fulfilled: "good", Delivered: "good", Shipped: "move", "Ready to Ship": "move", Cancelled: "bad", Returned: "bad", Paid: "good" };
     const pill = (value) => (value ? `<span class="pill ${PILL[value] || "wait"}">${esc(value)}</span>` : '<span class="dash">—</span>');
 
     // This month and the twelve before it, plus any month a pair is in.
@@ -637,10 +710,206 @@
       }
     }
 
+    /* ---------------- labels ---------------- */
+
+    const labels = { stores: [], store: null, month: "", rows: [], invoices: [], picked: new Set(), busy: false, loaded: false, ticket: 0 };
+    const SC_PILL = { Delivered: "good", "Ready to send": "move", "En route to sorting center": "move", "Driver en route": "move" };
+
+    function labelMonths() {
+      const out = [];
+      const now = new Date();
+      for (let i = 0; i < 13; i++) out.push(new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - i, 1)).toISOString().slice(0, 7));
+      return out;
+    }
+
+    function drawLabelFilters() {
+      $("labelStore").innerHTML = labels.stores.length
+        ? labels.stores.map((s) => `<option value="${esc(s.id)}"${s.id === labels.store?.id ? " selected" : ""}>${esc(s.name)} · DPD ${esc(money(s.prices.dpd))} · UPS ${esc(money(s.prices.ups))}</option>`).join("")
+        : '<option value="">No store has label prices</option>';
+      $("labelMonth").innerHTML = labelMonths().map((m) => `<option value="${m}"${m === labels.month ? " selected" : ""}>Up to the end of ${esc(monthName(m))}</option>`).join("");
+    }
+
+    const ticked = () => labels.rows.filter((l) => labels.picked.has(l.tracking));
+
+    function drawLabelTotals() {
+      const picked = ticked();
+      const sum = Math.round(picked.reduce((s, l) => s + l.price, 0) * 100) / 100;
+      const per = (c) => picked.filter((l) => l.carrier === c);
+      const dutch = labels.store?.country === "Netherlands";
+      $("labelTotals").innerHTML = `
+        <div class="total"><span>Ticked</span><strong>${picked.length} label${picked.length === 1 ? "" : "s"}</strong></div>
+        ${["dpd", "ups"].map((c) => per(c).length ? `<div class="total"><span>${c.toUpperCase()}</span><strong>${per(c).length} · ${esc(money(per(c).reduce((s, l) => s + l.price, 0)))}</strong></div>` : "").join("")}
+        <div class="total"><span>Total excl. VAT</span><strong>${esc(money(sum))}</strong></div>
+        <div class="total"><span>${dutch ? "Incl. 21% VAT" : "VAT"}</span><strong>${dutch ? esc(money(sum * 1.21)) : "0% reverse charged"}</strong></div>`;
+      $("labelBook").disabled = !picked.length || labels.busy;
+      $("labelBook").textContent = `Invoice ${picked.length || ""} label${picked.length === 1 ? "" : "s"} up to ${labels.month ? lastDay(labels.month) : "…"}`;
+      $("labelHint").textContent = picked.length ? `Dated ${lastDay(labels.month)}, or today if that is still to come.` : "";
+    }
+
+    function drawLabelRows() {
+      const rows = labels.rows;
+      const open = rows.filter((l) => !l.blocked);
+      $("labelCount").textContent = labels.loaded ? `${open.length} label${open.length === 1 ? "" : "s"} not invoiced yet` : "";
+      $("labelTickAll").checked = open.length > 0 && open.every((l) => labels.picked.has(l.tracking));
+
+      if (!labels.loaded) {
+        $("labelRows").innerHTML = '<tr><td class="empty" colspan="9">Loading the labels from Sendcloud…</td></tr>';
+      } else if (!rows.length) {
+        $("labelRows").innerHTML = `<tr><td class="empty" colspan="9">${labels.store ? `No labels of ${esc(labels.store.name)} left to invoice up to ${esc(lastDay(labels.month))}.` : "Give a store a Label Price DPD or UPS in Merchants to invoice its labels."}</td></tr>`;
+      } else {
+        $("labelRows").innerHTML = rows.map((l) => `
+          <tr class="${l.blocked ? "blocked" : labels.picked.has(l.tracking) ? "selected" : ""}" data-label="${esc(l.tracking)}">
+            <td class="check"><input type="checkbox" data-label-pick="${esc(l.tracking)}"${labels.picked.has(l.tracking) ? " checked" : ""}${l.blocked ? " disabled" : ""} aria-label="Tick ${esc(l.tracking)}"></td>
+            <td>${esc(day(l.day))}</td>
+            <td><strong>${esc(l.carrier_name)}</strong><div class="sub">${esc(l.service)}</div></td>
+            <td class="id">${esc(l.tracking)}</td>
+            <td>${l.orders.length ? esc(l.orders.join(", ")) : '<span class="dash">—</span>'}</td>
+            <td>${l.order_statuses.map(pill).join(" ") || '<span class="dash">—</span>'}</td>
+            <td><span class="pill ${SC_PILL[l.status] || (l.blocked ? "bad" : "wait")}">${esc(l.status || "—")}</span></td>
+            <td class="money">${l.price ? esc(money(l.price)) : '<span class="dash">—</span>'}</td>
+            <td>${l.blocked || l.note ? `<span class="note">${esc(l.blocked || l.note)}</span>` : ""}</td>
+          </tr>`).join("");
+      }
+
+      drawLabelTotals();
+    }
+
+    function drawLabelInvoices() {
+      $("labelInvoices").innerHTML = labels.invoices.length
+        ? labels.invoices.map((i) => `<tr>
+            <td class="id">${esc(i.number)}</td>
+            <td>${esc(day(i.date))}</td>
+            <td>${esc(i.period)}</td>
+            <td class="money">${i.labels}</td>
+            <td class="money">${esc(money(i.amount))}</td>
+            <td>${pill(i.status || "Open")}</td>
+            <td><a class="act" href="/api/admin/label-invoices/${esc(i.id)}/pdf" target="_blank" rel="noopener">PDF ↗</a></td>
+          </tr>`).join("")
+        : `<tr><td class="empty" colspan="7">No label invoices${labels.store ? ` for ${esc(labels.store.name)}` : ""} yet.</td></tr>`;
+    }
+
+    async function loadLabels(storeId = labels.store?.id || "") {
+      const ticket = ++labels.ticket;
+      labels.loaded = false;
+      drawLabelRows();
+      try {
+        const query = new URLSearchParams({ month: labels.month });
+        if (storeId) query.set("store", storeId);
+        const data = await api(`/api/admin/label-invoices?${query}`);
+        if (ticket !== labels.ticket) return;
+        labels.stores = data.stores || [];
+        labels.store = data.store;
+        labels.rows = data.labels || [];
+        labels.invoices = data.invoices || [];
+        labels.picked = new Set(labels.rows.filter((l) => l.ticked).map((l) => l.tracking));
+        labels.loaded = true;
+        drawLabelFilters();
+        drawLabelRows();
+        drawLabelInvoices();
+        if (data.configured === false) $("labelRows").innerHTML = '<tr><td class="empty" colspan="9">This service has no SENDCLOUD_PUBLIC_KEY / SENDCLOUD_SECRET_KEY, so the labels cannot be checked.</td></tr>';
+      } catch (err) {
+        if (ticket !== labels.ticket) return;
+        labels.loaded = true;
+        labels.rows = [];
+        drawLabelRows();
+        $("labelRows").innerHTML = `<tr><td class="empty" colspan="9">${esc(err.message)}</td></tr>`;
+      }
+    }
+
+    $("labelRows").addEventListener("change", (event) => {
+      const box = event.target.closest("input[data-label-pick]");
+      if (!box) return;
+      if (box.checked) labels.picked.add(box.dataset.labelPick);
+      else labels.picked.delete(box.dataset.labelPick);
+      drawLabelRows();
+    });
+
+    $("labelRows").addEventListener("click", (event) => {
+      if (event.target.closest("a, input")) return;
+      const row = event.target.closest("tr[data-label]");
+      if (!row || row.classList.contains("blocked")) return;
+      const id = row.dataset.label;
+      if (labels.picked.has(id)) labels.picked.delete(id);
+      else labels.picked.add(id);
+      drawLabelRows();
+    });
+
+    $("labelTickAll").addEventListener("change", () => {
+      labels.picked = $("labelTickAll").checked ? new Set(labels.rows.filter((l) => !l.blocked).map((l) => l.tracking)) : new Set();
+      drawLabelRows();
+    });
+
+    $("labelStore").addEventListener("change", () => loadLabels($("labelStore").value));
+    $("labelMonth").addEventListener("change", () => { labels.month = $("labelMonth").value; loadLabels(); });
+    $("labelReload").addEventListener("click", () => loadLabels());
+
+    $("labelBook").addEventListener("click", async () => {
+      if (labels.busy) return;
+      const picked = ticked();
+      if (!picked.length) return;
+      const sum = Math.round(picked.reduce((s, l) => s + l.price, 0) * 100) / 100;
+      const ok = confirm(
+        `Invoice ${picked.length} label${picked.length === 1 ? "" : "s"} of ${labels.store.name} (${money(sum)} excl. VAT) up to ${lastDay(labels.month)}?\n\n` +
+        "This makes the invoice final in Rompslomp and puts it in Open Payments."
+      );
+      if (!ok) return;
+
+      labels.busy = true;
+      drawLabelTotals();
+      $("labelBook").textContent = "Invoicing…";
+
+      try {
+        const data = await api("/api/admin/label-invoices/book", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ store: labels.store.id, month: labels.month, trackings: picked.map((l) => l.tracking) })
+        });
+        $("labelResult").hidden = false;
+        $("labelResult").innerHTML = `
+          <strong>${esc(data.invoice_number)} · ${esc(data.store)} · ${esc(data.period)}</strong>
+          <ul>
+            <li>${data.count} labels (${Object.entries(data.by_carrier).filter(([, n]) => n).map(([c, n]) => `${n} ${esc(c)}`).join(", ")}) · ${esc(money(data.total_excl))} excl. VAT · ${esc(data.vat === "VAT0" ? "0% reverse charged" : "21% VAT")} · ${esc(money(data.amount))} to pay</li>
+            <li>In Open Payments under ${esc(data.store)} until it is paid. ${data.record_id ? `<a href="/api/admin/label-invoices/${esc(data.record_id)}/pdf" target="_blank" rel="noopener">Open the PDF ↗</a>` : ""}</li>
+          </ul>
+          ${data.notes.length ? `<div class="off">${data.notes.map(esc).join("<br>")}</div>` : ""}`;
+        toast(`${data.invoice_number} made.`);
+        await loadLabels();
+      } catch (err) {
+        toast(err.message);
+      } finally {
+        labels.busy = false;
+        drawLabelTotals();
+      }
+    });
+
+    /* ---------------- tabs ---------------- */
+
+    function showView(view) {
+      const isLabels = view === "labels";
+      $("pairsView").hidden = isLabels;
+      $("labelsView").hidden = !isLabels;
+      document.querySelectorAll(".tab").forEach((tab) => tab.setAttribute("aria-selected", String(tab.dataset.view === view)));
+      const url = new URL(location.href);
+      if (isLabels) url.searchParams.set("view", "labels");
+      else url.searchParams.delete("view");
+      history.replaceState(null, "", url);
+      if (isLabels && !labels.month) {
+        labels.month = labelMonths()[1];
+        drawLabelFilters();
+        loadLabels();
+      }
+    }
+
+    document.querySelector(".tabs").addEventListener("click", (event) => {
+      const tab = event.target.closest(".tab");
+      if (tab) showView(tab.dataset.view);
+    });
+
     drawNavSections();
     drawOtherSections([]);
     load();
     loadNavCounts();
+    showView(new URLSearchParams(location.search).get("view") === "labels" ? "labels" : "pairs");
 
     /* ---------------- who is signed in, theme, log out ---------------- */
 

@@ -56,6 +56,7 @@ import { createBolPagesStore, mountBolPages } from "./adminBolPages.js";
 import { createExternalSalesStore, mountExternalSales } from "./adminExternalSales.js";
 import { createMolliePayoutsStore, mountMolliePayouts } from "./adminMolliePayouts.js";
 import { createCollectiveInvoicesStore, mountCollectiveInvoices } from "./adminCollectiveInvoices.js";
+import { createLabelInvoicesStore, createSendcloud, mountLabelInvoices } from "./adminLabelInvoices.js";
 import { createPayoutFiles, createWoovinPayouts, mountWoovinPayouts } from "./woovinPayouts.js";
 import { createInboundScansStore, mountInboundScans } from "./adminInboundScans.js";
 import { createInventoryStore, mountInventory } from "./adminInventory.js";
@@ -535,6 +536,18 @@ export function createAdminPortal({ usersJson, sessionSecret, airtableToken, air
     }),
     audit,
     pageFile: pageFile ? path.join(path.dirname(pageFile), "admin-collective-invoices.html") : ""
+  });
+
+  // Label invoices: the labels we paid for a store, on to it once a month.
+  // Same page, Labels tab (admin/adminLabelInvoices.js); Open Payments reads
+  // the Label Invoices table.
+  mountLabelInvoices(router, {
+    store: createLabelInvoicesStore({
+      airtable,
+      rompslomp: createRompslomp({ token: services.rompslompToken, companyId: services.rompslompCompanyId || undefined, fetchImpl }),
+      sendcloud: createSendcloud({ publicKey: services.sendcloudPublicKey, secretKey: services.sendcloudSecretKey, fetchImpl })
+    }),
+    audit
   });
 
   // Inbound Scans: what came out of every scanned parcel, by tracking number
@@ -1555,7 +1568,7 @@ export function createAdminPortal({ usersJson, sessionSecret, airtableToken, air
       stores: [].concat(req.query.store || []).map(text),
       storeMode: req.query.store_mode === "exclude" ? "exclude" : "include",
       search: text(req.query.q),
-      kind: ["store", "mwtb"].includes(req.query.kind) ? req.query.kind : "all"
+      kind: ["store", "mwtb", "labels"].includes(req.query.kind) ? req.query.kind : "all"
     };
 
     try {
@@ -1671,7 +1684,7 @@ export function createAdminPortal({ usersJson, sessionSecret, airtableToken, air
         audit.record({
           actor,
           action: "Mark paid (Rompslomp)",
-          source: "store",
+          source: item.source || "store",
           recordId: item.id,
           label: item.label,
           details: { store: item.store, invoice: item.invoice, paid_on: item.date, date_from: item.how, batch_record_id: item.batch_record_id }
@@ -1692,7 +1705,7 @@ export function createAdminPortal({ usersJson, sessionSecret, airtableToken, air
       const result = await followRompslomp(req.admin);
       const lines = [];
 
-      if (!result.marked.length) lines.push(`Rompslomp has none of the ${result.checked} open invoiced store orders as paid.`);
+      if (!result.marked.length) lines.push(`Rompslomp has none of the ${result.checked} open invoiced store orders and label invoices as paid.`);
 
       const byStore = new Map();
       for (const item of result.marked) {

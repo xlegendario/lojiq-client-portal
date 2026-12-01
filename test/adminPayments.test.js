@@ -284,3 +284,50 @@ test("Rompslomp: nothing outside the unpaid list means no further calls", async 
   assert.equal(result.checked, 1);
   assert.equal(rompslomp.reads.length, 1);
 });
+
+/* ---------------- label invoices ---------------- */
+
+const labelInvoice = (id, fields) => ({
+  id,
+  fields: { "Invoice Number": "KC202611-900", Store: ["recMERCHANT000001"], "Invoice Date": "2026-11-30", Period: "16-09-2026 – 30-11-2026", Labels: 40, Amount: 662.5, "Payment Status": "Open", "Rompslomp Invoice ID": "777", ...fields }
+});
+
+test("a label invoice is open on its own Payment Status, under its store", async () => {
+  assert.equal(openPaymentFormula("labels"), "OR({Payment Status} = 'Open')");
+
+  const { airtable } = fakeBase({
+    Merchants: merchants,
+    "Unfulfilled Orders Log": [order("recORDER000000001", {})],
+    "Label Invoices": [labelInvoice("recLABELINV000001", {})]
+  });
+
+  const all = await loadOpenPayments(airtable, {});
+  assert.equal(all.count, 2);
+  const row = all.groups[0].rows.find((r) => r.source === "labels");
+  assert.equal(row.store, "Genky");
+  assert.equal(row.label, "KC202611-900");
+  assert.equal(row.amount, 662.5);
+  assert.equal(row.product, "Shipping labels (40)");
+
+  assert.deepEqual((await loadOpenPayments(airtable, { kind: "labels" })).groups[0].rows.map((r) => r.source), ["labels"]);
+  assert.deepEqual((await loadOpenPayments(airtable, { kind: "store" })).groups[0].rows.map((r) => r.source), ["store"]);
+});
+
+test("mark paid: a label invoice needs no fulfillment and has no link to clear", async () => {
+  const { airtable, writes } = fakeBase({
+    Merchants: merchants,
+    "Label Invoices": [labelInvoice("recLABELINV000001", {})],
+    "Payment Batches": []
+  });
+
+  const out = await markPaidByBankTransfer({ targets: [{ source: "labels", id: "recLABELINV000001" }], deps: { airtable } });
+  assert.equal(out.total, 662.5);
+
+  const batch = writes.find((w) => w.op === "create");
+  assert.deepEqual(batch.fields["Label Invoices"], ["recLABELINV000001"]);
+  assert.equal(batch.fields["Order Numbers"], "KC202611-900");
+
+  const update = writes.find((w) => w.op === "update" && w.table === "Label Invoices");
+  assert.equal(update.fields["Payment Status"], "Paid");
+  assert.equal("Payment Link" in update.fields, false);
+});
