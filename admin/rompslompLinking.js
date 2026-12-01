@@ -32,8 +32,8 @@ const text = (v) => (v == null ? "" : String(v)).trim();
 const cents = (n) => Math.round(Number(n) * 100);
 
 export const KRUISPOSTEN_PATH = "activa.liquid_assets.kruisposten_custom";
-// A bulk payment up to this much short of its units is still linked; the rest
-// goes to Betalingsverschillen and on Dario's list (his choice, 01-12-2026).
+// A bulk payment up to this much short of its units is still linked; the
+// difference stays open and goes on Dario's list (his choice, 01-12-2026).
 export const BULK_DIFFERENCE_MAX = 25;
 export const ING_PATH = "activa.liquid_assets.bank_zakelijk_ing_custom";
 
@@ -166,6 +166,17 @@ function nameTokens(value) {
 }
 
 /** True when the two names share a distinctive word ("Dominicks Distributor Bt" ↔ "Dominicks Distributor Keresekedelmi"). */
+/** Stricter: every distinctive word of the contact is on the bank line (not just "Lorenzo"). */
+export function namesMatchAll(bankName, contactName) {
+  const a = new Set(nameTokens(bankName));
+  const b = nameTokens(contactName);
+  if (!a.size || !b.length) return false;
+  if (b.every((t) => a.has(t))) return true;
+  const squash = (v) => nameTokens(v).join("");
+  const sa = squash(bankName), sb = squash(contactName);
+  return sb.length >= 6 && sa.includes(sb);
+}
+
 export function namesMatch(bankName, contactName) {
   const a = new Set(nameTokens(bankName));
   const b = nameTokens(contactName);
@@ -231,6 +242,27 @@ export function planLinks({ payments = [], allPayments = [], docs, lookups = {} 
 
   const woovinBank = [];
 
+  // Customers with open invoices, read once when first needed.
+  let contacts = null;
+  const openContacts = () => {
+    if (contacts) return contacts;
+    const by = new Map();
+    for (const inv of docs.byNumber.values()) {
+      const open = openAmount(inv);
+      if (open <= 0.005) continue;
+      const name = text(inv.cached_contact?.name);
+      // "APLUG.PL" and "APLUG.PL Sp. z o.o." are one customer.
+      const key = nameTokens(name).join(" ");
+      if (!key) continue;
+      const c = by.get(key) || { name, count: 0, open: 0 };
+      c.count += 1;
+      c.open = round2(c.open + open);
+      by.set(key, c);
+    }
+    contacts = [...by.values()];
+    return contacts;
+  };
+
   // Orders in a return swap: "Kruispost ORD-new/ORD-old: …".
   const swaps = new Set();
   for (const x of [...allPayments, ...payments]) {
@@ -291,8 +323,24 @@ export function planLinks({ payments = [], allPayments = [], docs, lookups = {} 
       }
 
       const numbers = invoiceNumbersIn(all);
+      // "Factuur KC2026 2218": the month left out. The number runs on across
+      // months, so one 2026 invoice ends in -2218 at most.
+      if (!numbers.length) {
+        const m = all.match(/KC\s?(20\d{2})\s+(\d{3,5})(?!\d)/i);
+        const hits = m ? [...docs.byNumber.keys()].filter((n) => n.startsWith(`KC${m[1]}`) && n.endsWith(`-${m[2]}`)) : [];
+        if (hits.length === 1) numbers.push(hits[0]);
+      }
       const orders = numbers.length ? [] : orderIdsIn(all);
-      if (!numbers.length && !orders.length) { skip("incoming without a reference"); continue; }
+      if (!numbers.length && !orders.length) {
+        // No invoice number, but from a customer with open invoices (APLUG's
+        // "PRE-PAYMENT OCTOBERINVOICE"): which invoices it pays is Dario's call.
+        const from = openContacts().filter((c) => namesMatchAll(bank.name, c.name));
+        if (from.length === 1) {
+          const c = from[0];
+          toReview(p, `No invoice number. ${c.name} has ${c.count} open invoice${c.count === 1 ? "" : "s"} (€ ${c.open.toFixed(2)}): link this payment to the ones it pays by hand.`);
+        } else skip("incoming without a reference");
+        continue;
+      }
       if (bank.returned) { toReview(p, "returned payment (Reden:)"); continue; }
       if (numbers.length > 1 || orders.length > 1) {
         const docsOf = numbers.map((n) => docs.byNumber.get(n)).filter(Boolean);
@@ -334,7 +382,7 @@ export function planLinks({ payments = [], allPayments = [], docs, lookups = {} 
       if (!units.length) { toReview(p, `Payment Note ${code}: no units found`); continue; }
       const sum = round2(units.reduce((s, u) => s + Number(u.price || 0), 0));
       // Paid a little less than the units (Dario, 01-12-2026): linked anyway,
-      // the rest booked as a payment difference and put on Dario's list.
+      // the difference left open and put on Dario's list.
       const short = round2(sum + amount);
       if (short < 0 || short > BULK_DIFFERENCE_MAX) { toReview(p, `Payment Note ${code}: ${units.length} units add up to € ${sum.toFixed(2)}, the payment is € ${round2(-amount).toFixed(2)}`); continue; }
       const noOrder = units.filter((u) => !u.orderId);

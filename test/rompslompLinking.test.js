@@ -299,3 +299,23 @@ test("a bulk payment up to € 25 short is linked with the rest as a payment dif
   assert.match(plan(-220).review[0].reason, /add up to € 250.00, the payment is € 220.00/);
   assert.match(plan(-260).review[0].reason, /add up to € 250.00, the payment is € 260.00/);
 });
+
+test("no invoice number: a month left out is found back, a known customer goes on the list, the rest is left alone", () => {
+  const docs = indexDocuments({
+    invoices: [invoice(1, "KC202610-2218", 95, "ALC SELECT STORE SL"), invoice(2, "KC202610-2300", 2000, "APLUG.PL"), invoice(3, "KC202611-2400", 1500, "APLUG.PL Sp. z o.o."), invoice(4, "KC202610-2301", 15, "Lorenzo galiazzo")],
+    expenses: [],
+    unpaidExpenseIds: new Set()
+  });
+  const plan = planLinks({
+    payments: [
+      pay(1, 95, "Naam: ALC SELECT STORE SLOmschrijving: Factuur KC2026 2218IBAN: ES57"),
+      pay(2, 4000, "Naam: APLUG.PL SPOLKA Z OGRANICZONA ODPOWIEDZIALNOSCIAOmschrijving: PRE-PAYMENT OCTOBERINVOICEIBAN: PL22"),
+      pay(3, 160, "Naam: Lorenzo EspositoOmschrijving: RegaloIBAN: LT")
+    ],
+    docs
+  });
+  assert.equal(plan.link[0].target.number, "KC202610-2218");
+  assert.match(plan.review[0].reason, /No invoice number\. APLUG\.PL.* has 2 open invoices \(€ 3500\.00\)/);
+  assert.equal(plan.review.length, 1);
+  assert.equal(plan.skipped["incoming without a reference"], 1);
+});
