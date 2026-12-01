@@ -183,3 +183,71 @@ test("a 21% document is matched on its amount incl. VAT", () => {
   const row = `<tr id="earning_5934" class="odd"><td class="small"> 28/10/2026 <br> <a href="/x">KC202610-2708</a> </td> <td> <div class="small"> <a href="/x">Store</a> </div> </td> <td class="truncate"> <a href="/x">ORD-1</a> <br> <div class="label-holder" id="earning_5934_paid_label_holder"> <div class="label yellow"><a href="/x">Nog niet betaald</a></div> </div> </td> <td align="right" class="currency_amount"> <div class="with_vat">€ 95,87</div> <div class="without_vat"> € 116,00 <br> incl. btw </div> </td> <td><a class="btn btn-primary" data-pick-earning="28404232" href="#">Kiezen</a> </td> </tr></table>`;
   assert.equal(parsePickRows(row, "earning")[0].amount, 116);
 });
+
+test("a Payment Note pays several purchases of one seller when they add up to the cent", () => {
+  const docs = indexDocuments({
+    invoices: [],
+    expenses: [expense(1, "Purchase Order ORD-1", 100, "Shanghai Panyao"), expense(2, "Purchase Order ORD-2", 155, "Shanghai Panyao"), expense(3, "Purchase Order ORD-3", 90, "Other")],
+    unpaidExpenseIds: new Set([1, 2, 3])
+  });
+  const p = (id, amount, code) => pay(id, amount, `Naam: Xinyi LiuOmschrijving: ${code}IBAN: ES92`);
+  const units = (...list) => list.map(([orderId, price]) => ({ unit: `CS-${orderId}`, orderId, price }));
+  const plan = planLinks({
+    payments: [p(1, -255, "AKA20261805"), p(2, -250, "AKA20261806"), p(3, -190, "AKA20261807"), p(4, -255, "AKA20261808")],
+    allPayments: [pay(9, 100, "Kruispost ORD-2/ORD-7: Credit Purchase Order ORD-7 (inkoop …)", KRUISPOSTEN_PATH)],
+    docs,
+    lookups: { paymentCode: new Map([
+      ["AKA20261805", units(["ORD-1", 100], ["ORD-1b", 155])],
+      ["AKA20261806", units(["ORD-1", 100], ["ORD-2", 150])],
+      ["AKA20261807", units(["ORD-1", 100], ["ORD-3", 90])],
+      ["AKA20261808", units(["ORD-1", 100], ["ORD-2", 155])]
+    ]) }
+  });
+  const why = new Map(plan.review.map((r) => [r.payment_id, r.reason]));
+  assert.match(why.get(1), /no expense "Purchase Order ORD-1b"/);
+  assert.match(why.get(2), /add up to € 250.00, the payment is € 250.00|ORD-2/);
+  assert.match(why.get(3), /2 contacts/);
+  assert.match(why.get(4), /ORD-2 took part in a return swap/);
+});
+
+test("a bulk payment is booked purchase by purchase, and stops when Rompslomp books otherwise", async () => {
+  const expenses = [expense(1, "Purchase Order ORD-1", 100, "Shanghai Panyao", "2026-05-01"), expense(2, "Purchase Order ORD-2", 155, "Shanghai Panyao", "2026-05-02")];
+  const bankText = "Naam: Xinyi LiuOmschrijving: AKA20261805IBAN: ES92";
+  const pages = {
+    "/payments?selection=unbooked": { payments: [pay(1, -255, bankText)] },
+    "/sales_invoices?selection=all": { sales_invoices: [] },
+    "/expenses?selection=all": { expenses },
+    "/expenses?selection=unpaid": { expenses: [{ id: 1 }, { id: 2 }] },
+    "/payments?selection=all": { payments: [] }
+  };
+  const rompslomp = { read: async (path) => (path.includes("page=1&") ? pages[path.split("&page=")[0]] : { payments: [], expenses: [], sales_invoices: [] }) };
+  const airtable = { select: async (table) => table === "Inventory Units"
+    ? { records: [{ id: "a", fields: { "Item ID": "CS-1", "Payment Note": "255 (AKA20261805)", "Final Purchase Price": 100, "External Deal ID": "ORD-1" } }, { id: "b", fields: { "Item ID": "CS-2", "Payment Note": "255 (AKA20261805)", "Final Purchase Price": 155, "External Deal ID": "ORD-2" } }] }
+    : { records: [] } };
+  const make = (leftAfter) => {
+    let left = -255;
+    const booked = [];
+    return {
+      booked,
+      web: {
+        configured: true,
+        payments: async () => [{ id: "50", date: "2026-11-12", amount: -255, left, description: bankText }],
+        pick: async (kind, id, q) => [
+          { id: "701", date: "2026-05-01", label: "Purchase Order ORD-1", status: "Nog niet betaald", amount: 100 },
+          { id: "702", date: "2026-05-02", label: "Purchase Order ORD-2", status: "Nog niet betaald", amount: 155 }
+        ].filter((r) => r.label === q),
+        book: async (id, what) => { booked.push(what.expenseId); left = leftAfter(left, what.expenseId); return { ok: true, body: "window.nextMutation()" }; }
+      }
+    };
+  };
+  const good = make((left, e) => left + (e === "701" ? 100 : 155));
+  const out = await runLinking({ deps: { rompslomp, web: good.web, airtable }, dry: false });
+  assert.equal(out.linked.length, 1);
+  assert.deepEqual(good.booked, ["701", "702"]);
+
+  const greedy = make(() => 0); // the whole payment on the first purchase
+  const bad = await runLinking({ deps: { rompslomp, web: greedy.web, airtable }, dry: false });
+  assert.equal(bad.linked.length, 0);
+  assert.deepEqual(greedy.booked, ["701"]);
+  assert.match(bad.failed[0].reason, /booked 0 of 2/);
+});

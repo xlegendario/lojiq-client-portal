@@ -228,7 +228,7 @@ export function createRompslompWeb({ email, password, slug = COMPANY_SLUG, fetch
 // --------------------------------------------------------------------- job
 
 const WEB_ACCOUNT = { Kruisposten: "kruisposten", ING: "bank-zakelijk-ing" };
-const RULE_ORDER = ["kruispost_sales", "kruispost_purchase", "woovin_document", "woovin_fees", "bank_invoice", "sneakerask", "bank_expense", "bank_payment_note", "woovin_bank"];
+const RULE_ORDER = ["kruispost_sales", "kruispost_purchase", "woovin_document", "woovin_fees", "bank_invoice", "sneakerask", "bank_expense", "bank_payment_note", "bank_payment_note_bulk", "woovin_bank"];
 
 /** What to type into the payments search to find this payment back. */
 export function searchFor(row) {
@@ -293,10 +293,27 @@ export async function loadLookups({ airtable, payments }) {
     const b = parseBankLine(p.description);
     return paymentCodesIn(`${b.about} ${b.kenmerk}`);
   }))];
+  const first = (v) => text(Array.isArray(v) ? v[0] : v);
   for (const code of codes) {
-    const rows = await all("Inventory Units", `FIND(${quote(code)},{Payment Note}&'')`, ["Item ID", "Payment Note", "Final Purchase Price"]);
+    const rows = await all("Inventory Units", `FIND(${quote(code)},{Payment Note}&'')`,
+      ["Item ID", "Payment Note", "Final Purchase Price", "Unfulfilled Orders Log", "Member WTB ID", "External Deal ID"]);
+    // "2655 (AKA20261805)" or the bare code; "AKA20260808" must not take "AKA20260808-1".
     const exact = rows.filter((r) => new RegExp(`\\(${code}\\)|^${code}$`).test(text(r.fields?.["Payment Note"])));
-    paymentCode.set(code, exact.map((r) => ({ unit: text(r.fields["Item ID"]), orderId: "", price: Number(r.fields["Final Purchase Price"] || 0) })));
+
+    // The purchase is booked as "Purchase Order <the order's id>".
+    const uol = [...new Set(exact.map((r) => first(r.fields["Unfulfilled Orders Log"])).filter(Boolean))];
+    const orderIds = new Map();
+    for (let i = 0; i < uol.length; i += 40) {
+      const chunk = uol.slice(i, i + 40);
+      for (const r of await all("Unfulfilled Orders Log", `OR(${chunk.map((id) => `RECORD_ID()=${quote(id)}`).join(",")})`, ["Order ID"])) {
+        orderIds.set(r.id, text(r.fields?.["Order ID"]));
+      }
+    }
+    paymentCode.set(code, exact.map((r) => {
+      const f = r.fields || {};
+      const orderId = orderIds.get(first(f["Unfulfilled Orders Log"])) || first(f["Member WTB ID"]) || text(f["External Deal ID"]);
+      return { unit: text(f["Item ID"]), orderId, price: Number(f["Final Purchase Price"] || 0) };
+    }));
   }
 
   return { shopifyOrder, paymentCode };
@@ -345,6 +362,37 @@ export async function runLinking({ deps, dry = true, verify = false, limit = Inf
 
   const linked = [];
   const failed = [];
+
+  /*
+   * One bank payment for many purchases (a Payment Note code): every
+   * purchase is found on the web before the first is booked, and after each
+   * booking the payment must have exactly that purchase less left to book.
+   * Anything else stops this payment, and every other bulk payment this run.
+   */
+  let bulkStopped = "";
+  async function bookMany(row, payment) {
+    if (bulkStopped) throw new Mismatch(`not tried: ${bulkStopped}`);
+    const picks = [];
+    for (const item of row.target.items) {
+      const choice = choosePick(await web.pick("expense", payment.id, item.number, "all"), { amount: -item.total, target: item });
+      if (!choice.pick) throw new Mismatch(`${row.target.number}: ${choice.error}`);
+      picks.push({ item, pick: choice.pick });
+    }
+    if (verify) return { ok: true };
+    let left = payment.left;
+    for (const [i, { item, pick }] of picks.entries()) {
+      const result = await web.book(payment.id, { expenseId: pick.id });
+      const now = (await web.payments(WEB_ACCOUNT[row.account], searchFor(row))).find((r) => r.id === payment.id);
+      const expected = round2(left + item.total);
+      if (!result.ok || !now || cents(now.left ?? 0) !== cents(expected)) {
+        bulkStopped = `bulk booking stopped after ${row.reference}`;
+        throw new RompslompWebError(`${row.reference}: booked ${i} of ${picks.length}, then ${item.number} left € ${now?.left} to book, expected € ${expected.toFixed(2)}. Check this payment in Rompslomp.`);
+      }
+      left = expected;
+    }
+    return { ok: true };
+  }
+
   if (!dry || verify) {
     if (!web?.configured) throw new RompslompWebError("Linking needs ROMPSLOMP_WEB_EMAIL and ROMPSLOMP_WEB_PASSWORD on this service.");
     let streak = 0;
@@ -359,7 +407,9 @@ export async function runLinking({ deps, dry = true, verify = false, limit = Inf
         if (payment.left == null || cents(payment.left) !== cents(row.amount)) throw new Mismatch(`the payment has € ${payment.left} left to book on the web`);
 
         let result;
-        if (verify) {
+        if (row.target.kind === "expenses") {
+          result = await bookMany(row, payment);
+        } else if (verify) {
           if (row.target.kind !== "account") {
             const kind = row.target.kind === "invoice" ? "earning" : "expense";
             const choice = choosePick(await web.pick(kind, payment.id, row.target.number, "all"), row);

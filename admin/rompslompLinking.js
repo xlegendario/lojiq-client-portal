@@ -228,6 +228,13 @@ export function planLinks({ payments = [], allPayments = [], docs, lookups = {} 
 
   const woovinBank = [];
 
+  // Orders in a return swap: "Kruispost ORD-new/ORD-old: …".
+  const swaps = new Set();
+  for (const x of [...allPayments, ...payments]) {
+    const m = text(x.description).match(/^Kruispost ((?:ORD|POFF|EXTD|MWTB|EORD)-\d+)\/((?:ORD|POFF|EXTD|MWTB|EORD)-\d+):/);
+    if (m) { swaps.add(m[1]); swaps.add(m[2]); }
+  }
+
   for (const p of payments) {
     const d = text(p.description);
     const path = text(p.account_path);
@@ -319,19 +326,42 @@ export function planLinks({ payments = [], allPayments = [], docs, lookups = {} 
     }
 
     if (codes.length === 1) {
-      const units = lookups.paymentCode?.get(codes[0]) || [];
-      const ids = [...new Set(units.map((u) => u.orderId).filter(Boolean))];
-      if (!units.length) { toReview(p, `Payment Note ${codes[0]}: no units found`); continue; }
-      if (ids.length !== 1) {
-        const sum = round2(units.reduce((s, u) => s + Number(u.price || 0), 0));
-        const adds = cents(sum) === cents(-amount) ? "; the units add up to the payment" : `; the units add up to € ${sum.toFixed(2)}`;
-        toReview(p, `Payment Note ${codes[0]} pays ${units.length} units${ids.length ? ` (${ids.slice(0, 8).join(", ")}${ids.length > 8 ? ", …" : ""})` : ""}${adds}`);
-        continue;
+      const code = codes[0];
+      const units = lookups.paymentCode?.get(code) || [];
+      if (!units.length) { toReview(p, `Payment Note ${code}: no units found`); continue; }
+      const sum = round2(units.reduce((s, u) => s + Number(u.price || 0), 0));
+      if (cents(sum) !== cents(-amount)) { toReview(p, `Payment Note ${code}: ${units.length} units add up to € ${sum.toFixed(2)}, the payment is € ${round2(-amount).toFixed(2)}`); continue; }
+      const noOrder = units.filter((u) => !u.orderId);
+      if (noOrder.length) { toReview(p, `Payment Note ${code}: no order for ${noOrder.slice(0, 5).map((u) => u.unit).join(", ")}`); continue; }
+      const ids = units.map((u) => u.orderId);
+      if (new Set(ids).size !== ids.length) { toReview(p, `Payment Note ${code}: two units on one order`); continue; }
+      // A Payment Note moved to another pair after a return comes with a swap on
+      // Kruisposten ("Kruispost ORD-new/ORD-old"); the bank would then pay the
+      // new pair twice, so such a payment is Dario's.
+      const swapped = ids.filter((id) => swaps.has(id));
+      if (swapped.length) { toReview(p, `Payment Note ${code}: ${swapped.join(", ")} took part in a return swap`); continue; }
+
+      // Every unit's own purchase, open, for the unit's price.
+      const items = [];
+      let error = "";
+      for (const u of units) {
+        const r = checkExpense({ ...p, amount: -u.price }, `Purchase Order ${u.orderId}`);
+        if (!r.target) { error = r.error; break; }
+        items.push(r.target);
       }
-      const r = checkExpense(p, `Purchase Order ${ids[0]}`);
-      if (!r.target) { toReview(p, `${codes[0]}: ${r.error}`); continue; }
-      if (!namesMatch(bank.name, r.target.contact)) { toReview(p, `name "${bank.name}" ≠ "${r.target.contact}"`, { target: r.target }); continue; }
-      toLink(p, "bank_payment_note", r.target, { reference: `${codes[0]} → ${ids[0]}` });
+      if (error) { toReview(p, `Payment Note ${code}: ${error}`); continue; }
+      const contacts = [...new Set(items.map((t) => t.contact))];
+      if (contacts.length !== 1) { toReview(p, `Payment Note ${code}: purchases from ${contacts.length} contacts (${contacts.slice(0, 3).join(", ")})`); continue; }
+
+      if (items.length === 1) {
+        if (!namesMatch(bank.name, items[0].contact)) { toReview(p, `name "${bank.name}" ≠ "${items[0].contact}"`, { target: items[0] }); continue; }
+        toLink(p, "bank_payment_note", items[0], { reference: `${code} → ${ids[0]}` });
+      } else {
+        // Paid to whoever the seller names (Jimmy, Shanghai: changing names),
+        // so the code, one seller and the sum to the cent stand in for the name.
+        toLink(p, "bank_payment_note_bulk", { kind: "expenses", id: `bulk:${code}`, number: `${items.length} purchases (${code})`, contact: contacts[0], total: sum, items },
+          { reference: `${code} → ${ids.length} units` });
+      }
       continue;
     }
 
@@ -349,15 +379,14 @@ export function planLinks({ payments = [], allPayments = [], docs, lookups = {} 
   }
 
   // ---- One payment per document.
-  for (const row of link) {
-    if (row.target.kind === "account") continue;
-    const key = `${row.target.kind}:${row.target.id}`;
-    claims.set(key, (claims.get(key) || 0) + 1);
-  }
+  const keysOf = (row) => row.target.kind === "account" ? []
+    : row.target.kind === "expenses" ? row.target.items.map((t) => `expense:${t.id}`)
+    : [`${row.target.kind}:${row.target.id}`];
+  for (const row of link) for (const key of keysOf(row)) claims.set(key, (claims.get(key) || 0) + 1);
   const certain = [];
   for (const row of link) {
-    const key = `${row.target.kind}:${row.target.id}`;
-    if (row.target.kind !== "account" && claims.get(key) > 1) review.push({ ...row, reason: `${claims.get(key)} payments point to ${row.target.number}` });
+    const twice = keysOf(row).filter((key) => claims.get(key) > 1);
+    if (twice.length) review.push({ ...row, reason: `${claims.get(twice[0])} payments point to ${row.target.kind === "expenses" ? `one of ${row.target.number}` : row.target.number}` });
     else certain.push(row);
   }
 
