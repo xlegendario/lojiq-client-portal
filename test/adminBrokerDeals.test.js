@@ -123,7 +123,7 @@ const offer = (extra = {}) => ({
  * said. Every table is a list; a patch rewrites the rows it matches, which
  * is enough for `id=eq.` and `sale_id=eq.` - the only two shapes used.
  */
-function shop({ sales = [SALE], lines = [], offers = [], pairs = [], partner_stock = [], kickz = null, bookPurchases = null } = {}) {
+function shop({ sales = [SALE], lines = [], offers = [], pairs = [], partner_stock = [], kickz = null, bookPurchases = null, awaitFollowUp = true } = {}) {
   // Copied per row, not per list: a patch writes into the row object, and
   // a shared fixture would carry one test's deal into the next.
   const copy = (rows) => rows.map((row) => ({ ...row }));
@@ -215,6 +215,7 @@ function shop({ sales = [SALE], lines = [], offers = [], pairs = [], partner_sto
     db,
     airtable,
     bookPurchases,
+    awaitFollowUp,
     tellKickz: async (path, body) => {
       // A test that brought its own answers gets the first word.
       if (kickz) {
@@ -651,6 +652,36 @@ test("a refused booking does not hold the confirmation", async () => {
   assert.equal(out.pairs, 1);
   assert.equal(out.booked, 0);
   assert.equal(tables.external_sales[0].stage, "open", "the deal still stands");
+});
+
+/*
+ * The Admin moves on once the deal stands; telling the consignors and the
+ * books come after. EXTD-000195 (01-12-2026) waited 31 seconds for them.
+ */
+test("confirming answers before the consignors are told and the books are done", async () => {
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const asked = [];
+
+  const { store, tables, sent } = shop({
+    awaitFollowUp: false,
+    lines: [line({ id: "l1", status: "locked", source: "own", offer_id: null, inventory_unit_record_id: "recUNIT0000000001", buyer_price: 220, payout: 150 })],
+    offers: [],
+    bookPurchases: async (id) => { await gate; asked.push(id); return { booked: ["CS-001: booked"], failed: [] }; }
+  });
+
+  const out = await store.confirmDeal(SALE.id);
+
+  assert.equal(out.pairs, 1);
+  assert.equal(out.follow_up, "background");
+  assert.equal(tables.external_sales[0].stage, "open", "the deal stands before the follow-up is done");
+  assert.deepEqual(asked, [], "the books were not waited on");
+
+  release();
+  await new Promise((resolve) => setTimeout(resolve, 10));
+
+  assert.deepEqual(asked, [SALE.id], "and are still done afterwards");
+  assert.ok(sent.some((call) => call.path === "/api/internal/broker/deal-confirmed"), "the consignors are told");
 });
 
 test("a pair that cannot be bought holds the whole confirmation", async () => {

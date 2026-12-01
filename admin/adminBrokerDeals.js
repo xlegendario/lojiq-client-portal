@@ -310,7 +310,7 @@ export const VIEWS = {
  *              A function, because the services it is built from are wired
  *              up after this store is made.
  */
-export function createBrokerDealsStore({ db, airtable, tellKickz = null, signupUrl = null, bookPurchases = null }) {
+export function createBrokerDealsStore({ db, airtable, tellKickz = null, signupUrl = null, bookPurchases = null, awaitFollowUp = false }) {
   const whereToSignUp = () => text(typeof signupUrl === "function" ? signupUrl() : signupUrl);
 
   const kickz = (path, body) => {
@@ -1885,40 +1885,6 @@ export function createBrokerDealsStore({ db, airtable, tellKickz = null, signupU
       });
     }
 
-    /*
-     * And everyone who sold into it hears that it closed.
-     *
-     * His own message said he would get the deal update once it was
-     * finalized; without this the next thing he actually gets is a
-     * shipping label, which can be hours away. Not fatal if it fails -
-     * the pair is bought either way - so it does not hold the deal.
-     */
-    const spoke = await kickz("/api/internal/broker/deal-confirmed", {
-      sale_id: sale.id,
-      deal_id: dealId(sale)
-    }).catch((err) => {
-      console.error("[admin broker deals] consignors not told the deal closed:", err.message);
-      return null;
-    });
-
-    /*
-     * What this deal bought, into the books.
-     *
-     * A pair off a partner's or a consignor's shelf leaves our stock on
-     * this sale without ever having been put into it, so the purchase has
-     * to be booked or the stock correction stands alone. Our own pairs are
-     * skipped: they were bought and booked at their own time.
-     *
-     * It does not hold the confirmation - the sale is real either way, and
-     * an unbooked purchase is on the health page until somebody fixes it.
-     */
-    const books = bookPurchases
-      ? await bookPurchases(sale.id).catch((err) => {
-          console.error("[admin broker deals] purchases not booked:", err.message);
-          return null;
-        })
-      : null;
-
     const pairs = await db.get(`external_sale_pairs?select=selling_price,cancelled_at&sale_id=eq.${sale.id}`);
     const live = pairs.filter((pair) => !pair.cancelled_at);
 
@@ -1932,16 +1898,73 @@ export function createBrokerDealsStore({ db, airtable, tellKickz = null, signupU
       updated_at: new Date().toISOString()
     });
 
-    return {
+    /*
+     * What comes after the deal is made, no longer waited on.
+     *
+     * Telling the consignors it closed and booking the purchases decide
+     * nothing about the deal - neither failing has ever held it - yet the
+     * Admin waited for both before it moved on. EXTD-000195 on 01-12-2026,
+     * sixteen pairs: about 35 seconds buying, and another 31 after the last
+     * pair just for these two. They now run once the answer is on its way.
+     *
+     * The deal is already open by then (written above, before them, rather
+     * than after as it used to be), so a booking that reads the sale sees a
+     * sale that is struck. An unbooked purchase still shows on the health
+     * page, exactly as when this was awaited and Rompslomp said no.
+     */
+    const followUp = async () => {
+      /*
+       * And everyone who sold into it hears that it closed.
+       *
+       * His own message said he would get the deal update once it was
+       * finalized; without this the next thing he actually gets is a
+       * shipping label, which can be hours away.
+       */
+      const spoke = await kickz("/api/internal/broker/deal-confirmed", {
+        sale_id: sale.id,
+        deal_id: dealId(sale)
+      }).catch((err) => {
+        console.error("[admin broker deals] consignors not told the deal closed:", err.message);
+        return null;
+      });
+
+      /*
+       * What this deal bought, into the books.
+       *
+       * A pair off a partner's or a consignor's shelf leaves our stock on
+       * this sale without ever having been put into it, so the purchase has
+       * to be booked or the stock correction stands alone. Our own pairs are
+       * skipped: they were bought and booked at their own time.
+       */
+      const books = bookPurchases
+        ? await bookPurchases(sale.id).catch((err) => {
+            console.error("[admin broker deals] purchases not booked:", err.message);
+            return null;
+          })
+        : null;
+
+      return {
+        // How many consignors heard that the deal closed.
+        closed_told: Number(spoke?.told) || 0,
+        booked: Array.isArray(books?.booked) ? books.booked.length : 0
+      };
+    };
+
+    const done = {
       ok: true,
       deal_id: dealId(sale),
       pairs: bought.length,
       dropped: dropping.length,
-      told,
-      // How many consignors heard that the deal closed.
-      closed_told: Number(spoke?.told) || 0,
-      booked: Array.isArray(books?.booked) ? books.booked.length : 0
+      told
     };
+
+    if (awaitFollowUp) return { ...done, ...(await followUp()) };
+
+    followUp().catch((err) =>
+      console.error(`[admin broker deals] after confirming ${dealId(sale)}:`, err.message)
+    );
+
+    return { ...done, closed_told: null, booked: null, follow_up: "background" };
   }
 
   /*

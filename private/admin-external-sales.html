@@ -2242,6 +2242,13 @@
 
         el.disabled = true;
 
+        // About two seconds a pair, measured on EXTD-000195: say so, or a
+        // deal of sixteen looks frozen for half a minute.
+        const label = el.textContent;
+        if (buying.length) {
+          el.textContent = `Buying ${buying.length} pair${buying.length === 1 ? "" : "s"}… (~${Math.max(5, Math.ceil(buying.length * 2.2))} s)`;
+        }
+
         try {
           const out = await api(`/api/admin/broker-deals/${encodeURIComponent(draft.dealId)}/confirm`, { method: "POST" });
 
@@ -2253,6 +2260,7 @@
           location.href = "/admin/external-sales?tab=pending";
         } catch (err) {
           toast(err.message);
+          el.textContent = label;
           el.disabled = false;
         }
 
