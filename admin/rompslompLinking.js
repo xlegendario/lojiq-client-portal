@@ -36,12 +36,18 @@ export const ING_PATH = "activa.liquid_assets.bank_zakelijk_ing_custom";
 
 // ---------------------------------------------------------------- documents
 
-/** An expense's total as Rompslomp shows it: Σ ex-VAT + Σ VAT per line. */
+/**
+ * An expense's total as Rompslomp shows it: per VAT rate, the lines excl. VAT
+ * x (1 + rate), rounded once. Summing each line's own VAT is a few cents off
+ * on long expenses (Woovin fees, checked 01-12-2026).
+ */
 export function expenseTotal(expense) {
-  const lines = expense?.invoice_lines || [];
-  const ex = lines.reduce((s, l) => s + Number(l.price_without_vat || 0) * Number(l.quantity || 1), 0);
-  const vat = lines.reduce((s, l) => s + Number(l.vat_amount || 0), 0);
-  return round2(ex + vat);
+  const byRate = new Map();
+  for (const l of expense?.invoice_lines || []) {
+    const rate = Number(l.vat_rate || 0);
+    byRate.set(rate, (byRate.get(rate) || 0) + Number(l.price_without_vat || 0) * Number(l.quantity || 1));
+  }
+  return round2([...byRate].reduce((s, [rate, ex]) => s + round2(ex * (1 + rate)), 0));
 }
 
 /**

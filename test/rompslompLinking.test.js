@@ -33,8 +33,12 @@ test("names match on a distinctive word, not on legal forms", () => {
   assert.ok(!namesMatch("ALC Select Store SL", "Emanuele De Martino"));
 });
 
-test("an expense's total is ex-VAT plus the VAT amounts, as Rompslomp rounds", () => {
-  assert.equal(expenseTotal({ invoice_lines: [line("a", 12.33, 2.59), line("b", 1.1, 0.23)] }), 16.25);
+test("an expense's total is Rompslomp's: per VAT rate, excl. VAT x (1 + rate), rounded once", () => {
+  const at21 = (ex, vat) => ({ ...line("fee", ex, vat), vat_rate: "0.21" });
+  assert.equal(expenseTotal({ invoice_lines: [at21(12.33, 2.59), at21(1.1, 0.23)] }), 16.25);
+  // Woovin #7459: 717,42 excl. at 21% is 868,08 in Rompslomp, Woovin's invoice 868,05.
+  assert.equal(expenseTotal({ invoice_lines: [at21(717.42, 150.63)] }), 868.08);
+  assert.equal(expenseTotal({ invoice_lines: [at21(717.42, 150.63), { ...line("afronding btw", -0.03), vat_rate: "0.0" }] }), 868.05);
 });
 
 test("plan: our Kruisposten, bank lines and Woovin, only when certain", () => {
@@ -51,7 +55,7 @@ test("plan: our Kruisposten, bank lines and Woovin, only when certain", () => {
       expense(11, "Credit Purchase Order ORD-030979", -100, "Zhuoyi"),
       expense(12, "Purchase Order ORD-029187", 110, "KicksbyMattie B.V."),
       expense(13, "Purchase Order ORD-030090", 110, "KicksbyMattie B.V."),
-      { id: 14, date: "2026-11-11", cached_contact: { name: "WOOVIN B.V." }, invoice_lines: [line("Woovin payout invoice #7459 � ORD-030168 � transaction fee", 717.42, 150.63)] }
+      { id: 14, date: "2026-11-11", cached_contact: { name: "WOOVIN B.V." }, invoice_lines: [{ ...line("Woovin payout invoice #7459 � ORD-030168 � transaction fee", 717.42, 150.63), vat_rate: "0.21" }, { ...line("Woovin payout invoice #7459 � afronding btw", -0.03), vat_rate: "0.0" }] }
     ],
     unpaidExpenseIds: new Set([10, 12, 13, 14])
   });

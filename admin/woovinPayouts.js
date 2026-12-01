@@ -548,17 +548,20 @@ export function planPayout({ payout, orders = new Map(), units = new Map(), invo
    * compensation), because Woovin rounds the VAT per fee, not per order -
    * 21% of each fee rounded matches their VAT to the cent on all thirteen
    * payouts from #7138 to #7459, a line per order missed by up to 8 cents
-   * (#7440). Rompslomp rounds per line too. Should Woovin ever round
-   * otherwise, the difference goes on a line of its own without VAT, so the
-   * expense is still their invoice to the cent.
+   * (#7440). Rompslomp however totals an expense as all 21% lines × 1.21,
+   * rounded once (checked on #7166-#7459, 01-12-2026), which is a few cents
+   * off Woovin's total when there are many lines. That difference goes on a
+   * line of its own without VAT, so Rompslomp's total is Woovin's invoice to
+   * the cent and its Kruisposten payment can be linked to it.
    */
   const FEE_PARTS = [["fee", "transaction fee"], ["processing", "processing"], ["compensation", "compensation"]];
   const feeLines = rows.filter((r) => feeBase(r) !== 0).flatMap((r) => FEE_PARTS
     .filter(([key]) => round2(r[key]) !== 0)
     .map(([key, part]) => ({ ref: r.ref, order_id: r.order_id, kind: r.kind, part, base: round2(signed(r, r[key])) })));
-  const lineVat = round2(feeLines.reduce((s, l) => s + Math.round(l.base * VAT_HIGH.rate * 100) / 100, 0));
-  const vatRounding = round2(footer.vat - lineVat);
-  if (!expense && Math.abs(vatRounding) > 0.05) problems.push(`At 21% per line the VAT on fees comes to ${euro(lineVat)}, Woovin says ${euro(footer.vat)}: too far apart to be rounding.`);
+  const feeBaseTotal = round2(feeLines.reduce((s, l) => s + l.base, 0));
+  const rompslompTotal = round2(feeBaseTotal * (1 + VAT_HIGH.rate));
+  const vatRounding = round2(fees - rompslompTotal);
+  if (!expense && Math.abs(vatRounding) > 0.15) problems.push(`Rompslomp would total the fees at ${euro(rompslompTotal)}, Woovin says ${euro(fees)}: too far apart to be rounding.`);
   /*
    * An expense booked by hand is paid for what it is, so its Kruisposten
    * payment matches it 1:1. Woovin regenerates its PDFs: #7138 said 56,15
@@ -690,7 +693,7 @@ export function feeExpenseBody({ plan }) {
         vat_type_id: VAT_HIGH.id
       })).concat(plan.vat_rounding ? [{
         description: `${tag} · afronding btw`,
-        extended_description: `Woovin's VAT ${nl(plan.totals.fee_vat)}, ${nl(plan.totals.fee_vat - plan.vat_rounding)} at 21% per line`,
+        extended_description: `Woovin's total ${nl(plan.totals.fees)}, Rompslomp's 21% on the lines ${nl(plan.totals.fees - plan.vat_rounding)}`,
         price_per_unit: plan.vat_rounding.toFixed(2),
         quantity: "1.0",
         vat_rate: "0",
@@ -700,7 +703,16 @@ export function feeExpenseBody({ plan }) {
   };
 }
 
-const expenseTotal = (expense) => round2((expense?.invoice_lines || []).reduce((s, l) => s + Number(l.price_without_vat || l.price_per_unit || 0) + Number(l.vat_amount || 0), 0));
+// As Rompslomp totals an expense: per VAT rate, the lines excl. VAT x (1 + rate),
+// rounded once - not the sum of each line's own VAT.
+const expenseTotal = (expense) => {
+  const byRate = new Map();
+  for (const l of expense?.invoice_lines || []) {
+    const rate = Number(l.vat_rate || 0);
+    byRate.set(rate, (byRate.get(rate) || 0) + Number(l.price_without_vat || l.price_per_unit || 0) * Number(l.quantity || 1));
+  }
+  return round2([...byRate].reduce((s, [rate, ex]) => s + round2(ex * (1 + rate)), 0));
+};
 const expenseVat = (expense) => round2((expense?.invoice_lines || []).reduce((s, l) => s + Number(l.vat_amount || 0), 0));
 
 const paymentText = (plan, s, document) =>
