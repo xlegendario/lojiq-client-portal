@@ -32,6 +32,9 @@ const text = (v) => (v == null ? "" : String(v)).trim();
 const cents = (n) => Math.round(Number(n) * 100);
 
 export const KRUISPOSTEN_PATH = "activa.liquid_assets.kruisposten_custom";
+// A bulk payment up to this much short of its units is still linked; the rest
+// goes to Betalingsverschillen and on Dario's list (his choice, 01-12-2026).
+export const BULK_DIFFERENCE_MAX = 25;
 export const ING_PATH = "activa.liquid_assets.bank_zakelijk_ing_custom";
 
 // ---------------------------------------------------------------- documents
@@ -330,7 +333,10 @@ export function planLinks({ payments = [], allPayments = [], docs, lookups = {} 
       const units = lookups.paymentCode?.get(code) || [];
       if (!units.length) { toReview(p, `Payment Note ${code}: no units found`); continue; }
       const sum = round2(units.reduce((s, u) => s + Number(u.price || 0), 0));
-      if (cents(sum) !== cents(-amount)) { toReview(p, `Payment Note ${code}: ${units.length} units add up to € ${sum.toFixed(2)}, the payment is € ${round2(-amount).toFixed(2)}`); continue; }
+      // Paid a little less than the units (Dario, 01-12-2026): linked anyway,
+      // the rest booked as a payment difference and put on Dario's list.
+      const short = round2(sum + amount);
+      if (short < 0 || short > BULK_DIFFERENCE_MAX) { toReview(p, `Payment Note ${code}: ${units.length} units add up to € ${sum.toFixed(2)}, the payment is € ${round2(-amount).toFixed(2)}`); continue; }
       const noOrder = units.filter((u) => !u.orderId);
       if (noOrder.length) { toReview(p, `Payment Note ${code}: no order for ${noOrder.slice(0, 5).map((u) => u.unit).join(", ")}`); continue; }
       const ids = units.map((u) => u.orderId);
@@ -353,14 +359,14 @@ export function planLinks({ payments = [], allPayments = [], docs, lookups = {} 
       const contacts = [...new Set(items.map((t) => t.contact))];
       if (contacts.length !== 1) { toReview(p, `Payment Note ${code}: purchases from ${contacts.length} contacts (${contacts.slice(0, 3).join(", ")})`); continue; }
 
-      if (items.length === 1) {
+      if (items.length === 1 && !short) {
         if (!namesMatch(bank.name, items[0].contact)) { toReview(p, `name "${bank.name}" ≠ "${items[0].contact}"`, { target: items[0] }); continue; }
         toLink(p, "bank_payment_note", items[0], { reference: `${code} → ${ids[0]}` });
       } else {
         // Paid to whoever the seller names (Jimmy, Shanghai: changing names),
         // so the code, one seller and the sum to the cent stand in for the name.
-        toLink(p, "bank_payment_note_bulk", { kind: "expenses", id: `bulk:${code}`, number: `${items.length} purchases (${code})`, contact: contacts[0], total: sum, items },
-          { reference: `${code} → ${ids.length} units` });
+        toLink(p, "bank_payment_note_bulk", { kind: "expenses", id: `bulk:${code}`, number: `${items.length} purchases (${code})`, contact: contacts[0], total: sum, items, difference: short, code },
+          { reference: `${code} → ${ids.length} units${short ? `, € ${short.toFixed(2)} short` : ""}` });
       }
       continue;
     }

@@ -685,8 +685,10 @@ export function createAdminPortal({ usersJson, sessionSecret, airtableToken, air
       web: createRompslompWeb({ email: process.env.ROMPSLOMP_WEB_EMAIL || "", password: process.env.ROMPSLOMP_WEB_PASSWORD || "", fetchImpl }),
       airtable
     },
+    db: createSupabaseRest({ supabaseUrl, serviceKey, fetchImpl }),
     internalSecret: services.counterOffersSecret,
     audit,
+    pageFile: pageFile ? path.join(path.dirname(pageFile), "admin-rompslomp-linking.html") : "",
     daily: false
   });
 

@@ -24,6 +24,9 @@ const cents = (n) => Math.round(Number(n) * 100);
 const WEB = "https://app.rompslomp.nl";
 export const COMPANY_SLUG = "payout-by-kickz-caviar-b-v";
 const KRUISPOSTEN_LABEL = "Activa • Liquide middelen • Kruisposten";
+// API ids (not the web's) in Payout by Kickz Caviar B.V.
+const KRUISPOSTEN_ACCOUNT = { id: 950141831, path: "activa.liquid_assets.kruisposten_custom" };
+const DIFFERENCES_REVENUE = { id: 917244147, path: "profit.revenue.payment_differences" };
 
 // ------------------------------------------------------------------ parsing
 
@@ -324,7 +327,8 @@ export async function loadLookups({ airtable, payments }) {
  * deps: rompslomp (createRompslomp: read), web (createRompslompWeb), airtable (select)
  */
 // verify: look everything up on the web (login, payment, document) but book nothing.
-export async function runLinking({ deps, dry = true, verify = false, limit = Infinity, rules = null, log = () => {} }) {
+export async function runLinking({ deps, dry = true, verify = false, limit = Infinity, rules = null, log = () => {}, progress = async () => {} }) {
+  const report = (state) => Promise.resolve().then(() => progress(state)).catch((err) => log(`progress not saved: ${err.message}`));
   const { rompslomp, web, airtable } = deps;
   const started = Date.now();
 
@@ -362,6 +366,10 @@ export async function runLinking({ deps, dry = true, verify = false, limit = Inf
 
   const linked = [];
   const failed = [];
+  // Booked, but Dario looks once: a bulk payment that came short.
+  const checks = [];
+  const byRule = wanted.reduce((m, r) => ((m[r.rule] = (m[r.rule] || 0) + 1), m), {});
+  await report({ planned: wanted.length, by_rule: byRule, review: plan.review, skipped: plan.skipped });
 
   /*
    * One bank payment for many purchases (a Payment Note code): every
@@ -383,14 +391,43 @@ export async function runLinking({ deps, dry = true, verify = false, limit = Inf
     for (const [i, { item, pick }] of picks.entries()) {
       const result = await web.book(payment.id, { expenseId: pick.id });
       const now = (await web.payments(WEB_ACCOUNT[row.account], searchFor(row))).find((r) => r.id === payment.id);
-      const expected = round2(left + item.total);
-      if (!result.ok || !now || cents(now.left ?? 0) !== cents(expected)) {
+      // Paid short: the last purchase takes what is left and stays open for the difference.
+      const expected = Math.min(0, round2(left + item.total));
+      if (!result.ok || (expected !== 0 && !now) || cents(now?.left ?? 0) !== cents(expected)) {
         bulkStopped = `bulk booking stopped after ${row.reference}`;
-        throw new RompslompWebError(`${row.reference}: booked ${i} of ${picks.length}, then ${item.number} left € ${now?.left} to book, expected € ${expected.toFixed(2)}. Check this payment in Rompslomp.`);
+        throw new RompslompWebError(`${row.reference}: booked ${i} of ${picks.length}, then ${item.number} left € ${now?.left ?? 0} to book, expected € ${expected.toFixed(2)}. Check this payment in Rompslomp.`);
       }
       left = expected;
     }
+    if (row.target.difference) await settleDifference(row, picks.at(-1).item);
     return { ok: true };
+  }
+
+  /*
+   * What a bulk payment came short, as Woovin's rounding was at #7138: a
+   * payment on Kruisposten that pays the rest of the last purchase, and a
+   * journal Kruisposten / Betalingsverschillen, so Kruisposten ends on zero.
+   */
+  async function settleDifference(row, item) {
+    const diff = row.target.difference;
+    const description = `Betalingsverschil ${row.target.code}: ${item.number}`;
+    await rompslomp.createPayment({ amount: -diff, description, accountId: KRUISPOSTEN_ACCOUNT.id, accountPath: KRUISPOSTEN_ACCOUNT.path, paidAt: row.paid_at });
+    const found = (await web.payments("kruisposten", description)).filter((r) => sameText(r.description, description) && cents(r.left) === cents(-diff));
+    if (found.length !== 1) throw new RompslompWebError(`${row.reference}: linked, but the difference payment "${description}" was not found on the web; link it to ${item.number} by hand.`);
+    const pick = (await web.pick("expense", found[0].id, item.number, "all")).filter((r) => r.label.startsWith(item.number) && r.date === item.date && cents(r.amount) === cents(item.total));
+    if (pick.length !== 1) throw new RompslompWebError(`${row.reference}: linked, but ${item.number} was not found for the difference; link "${description}" by hand.`);
+    const booked = await web.book(found[0].id, { expenseId: pick[0].id });
+    if (!booked.ok) throw new RompslompWebError(`${row.reference}: linked, but the difference was not linked to ${item.number}; link "${description}" by hand.`);
+    await rompslomp.createJournal({
+      journal_entry: {
+        description,
+        date: row.paid_at,
+        lines: [
+          { account_id: KRUISPOSTEN_ACCOUNT.id, account_path: KRUISPOSTEN_ACCOUNT.path, debit_amount: diff.toFixed(2), credit_amount: null },
+          { account_id: DIFFERENCES_REVENUE.id, account_path: DIFFERENCES_REVENUE.path, debit_amount: null, credit_amount: diff.toFixed(2) }
+        ]
+      }
+    });
   }
 
   if (!dry || verify) {
@@ -426,6 +463,7 @@ export async function runLinking({ deps, dry = true, verify = false, limit = Inf
         }
         if (!result.ok) throw new RompslompWebError(`Rompslomp did not confirm: ${strip(result.body).slice(0, 160)}`);
         linked.push({ ...row, web_payment_id: payment.id });
+        if (row.target.difference && !verify) checks.push({ ...row, check: true, reason: `Linked; € ${row.target.difference.toFixed(2)} short, booked on Betalingsverschillen. Check that the units with Payment Note ${row.target.code} are right.` });
         streak = 0;
       } catch (err) {
         // A document that does not look as planned is that payment's own
@@ -434,6 +472,7 @@ export async function runLinking({ deps, dry = true, verify = false, limit = Inf
         if (!(err instanceof Mismatch)) streak += 1;
         failed.push({ ...row, reason: err.message });
       }
+      if ((linked.length + failed.length) % 25 === 0) await report({ done_count: linked.length + failed.length, linked, failed, review: [...checks, ...plan.review] });
     }
     log(`linked ${linked.length}, failed ${failed.length}`);
   }
@@ -444,10 +483,10 @@ export async function runLinking({ deps, dry = true, verify = false, limit = Inf
     at: new Date().toISOString(),
     seconds: Math.round((Date.now() - started) / 1000),
     planned: wanted.length,
-    by_rule: wanted.reduce((m, r) => ((m[r.rule] = (m[r.rule] || 0) + 1), m), {}),
+    by_rule: byRule,
     linked,
     failed,
-    review: plan.review,
+    review: [...checks, ...plan.review],
     skipped: plan.skipped,
     plan: dry && !verify ? wanted : undefined
   };

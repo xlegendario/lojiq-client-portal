@@ -251,3 +251,51 @@ test("a bulk payment is booked purchase by purchase, and stops when Rompslomp bo
   assert.deepEqual(greedy.booked, ["701"]);
   assert.match(bad.failed[0].reason, /booked 0 of 2/);
 });
+
+test("a run is kept in Supabase as it goes, and its list comes back as Excel", async () => {
+  const { mountRompslompLinking } = await import("../admin/adminRompslompLinking.js");
+  const rows = [];
+  const db = {
+    configured: true,
+    insert: async (table, [row]) => { rows.push({ id: rows.length + 1, ...row, status: "running" }); return [rows.at(-1)]; },
+    patch: async (path, fields) => { const id = Number(path.match(/id=eq\.(\d+)/)?.[1]); for (const r of rows) if (!id || r.id === id) Object.assign(r, fields); return []; },
+    get: async (path) => rows.filter((r) => !/id=eq\./.test(path) || r.id === Number(path.match(/id=eq\.(\d+)/)[1]))
+  };
+  const routes = {};
+  const router = { get: (p, ...h) => { for (const k of [].concat(p)) routes[`GET ${k}`] = h.at(-1); }, post: (p, ...h) => { routes[`POST ${p}`] = h.at(-1); } };
+  const pages = {
+    "/payments?selection=unbooked": { payments: [pay(25, -110, "Naam: KicksbyMattie B.V.Omschrijving: ORD-029187IBAN: NL21"), pay(26, -110, "Naam: Someone ElseOmschrijving: ORD-030090IBAN: NL21")] },
+    "/sales_invoices?selection=all": { sales_invoices: [] },
+    "/expenses?selection=all": { expenses: [expense(12, "Purchase Order ORD-029187", 110, "KicksbyMattie B.V."), expense(13, "Purchase Order ORD-030090", 110, "KicksbyMattie B.V.")] },
+    "/expenses?selection=unpaid": { expenses: [{ id: 12 }, { id: 13 }] },
+    "/payments?selection=all": { payments: [] }
+  };
+  const rompslomp = { read: async (path) => (path.includes("page=1&") ? pages[path.split("&page=")[0]] : { payments: [], expenses: [], sales_invoices: [] }) };
+  const linking = mountRompslompLinking(router, { deps: { rompslomp, web: null, airtable: null }, db, internalSecret: "s" });
+  await new Promise((r) => setTimeout(r, 0));
+  const job = linking.start({ dry: true, by: "test" });
+  await job.promise;
+  assert.equal(rows[0].status, "done");
+  assert.equal(rows[0].linked_count, 1);
+  assert.equal(rows[0].review_count, 1);
+  assert.match(rows[0].review[0].reason, /name/);
+  let sent = null;
+  await routes["GET /api/admin/rompslomp-linking/last.xlsx"]({ query: { id: "1" } }, { setHeader() {}, send: (b) => { sent = b; }, status() { return this; }, json(x) { sent = x; } });
+  assert.ok(Buffer.isBuffer(sent) && sent.length > 500);
+});
+
+test("a bulk payment up to € 25 short is linked with the rest as a payment difference; more is Dario's", () => {
+  const docs = indexDocuments({
+    invoices: [],
+    expenses: [expense(1, "Purchase Order ORD-1", 100, "Zhuoyi"), expense(2, "Purchase Order ORD-2", 150, "Zhuoyi")],
+    unpaidExpenseIds: new Set([1, 2])
+  });
+  const units = [{ unit: "CS-1", orderId: "ORD-1", price: 100 }, { unit: "CS-2", orderId: "ORD-2", price: 150 }];
+  const bank = (id, amount, code) => pay(id, amount, `Naam: DongyiOmschrijving: ${code}IBAN: DK22`);
+  const plan = (amount) => planLinks({ payments: [bank(1, amount, "MO20261910")], docs, lookups: { paymentCode: new Map([["MO20261910", units]]) } });
+  const short = plan(-235);
+  assert.equal(short.link[0].rule, "bank_payment_note_bulk");
+  assert.equal(short.link[0].target.difference, 15);
+  assert.match(plan(-220).review[0].reason, /add up to € 250.00, the payment is € 220.00/);
+  assert.match(plan(-260).review[0].reason, /add up to € 250.00, the payment is € 260.00/);
+});
