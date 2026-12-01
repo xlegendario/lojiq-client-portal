@@ -763,7 +763,7 @@
             <td>${esc(day(l.day))}</td>
             <td><strong>${esc(l.carrier_name)}</strong><div class="sub">${esc(l.service)}</div></td>
             <td class="id">${esc(l.tracking)}</td>
-            <td>${l.orders.length ? esc(l.orders.join(", ")) : '<span class="dash">—</span>'}</td>
+            <td>${l.order_refs ? esc(l.order_refs) : '<span class="dash">—</span>'}</td>
             <td>${l.order_statuses.map(pill).join(" ") || '<span class="dash">—</span>'}</td>
             <td><span class="pill ${SC_PILL[l.status] || (l.blocked ? "bad" : "wait")}">${esc(l.status || "—")}</span></td>
             <td class="money">${l.price ? esc(money(l.price)) : '<span class="dash">—</span>'}</td>

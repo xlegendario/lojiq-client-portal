@@ -1,13 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { createLabelInvoicesStore, invoicedTrackings, labelVatPlan, pickParcel, sendcloudDay, trackingsOf } from "../admin/adminLabelInvoices.js";
+import { createLabelInvoicesStore, invoicedTrackings, orderRefs, labelVatPlan, pickParcel, sendcloudDay, trackingsOf } from "../admin/adminLabelInvoices.js";
 
 const APLUG = "recAPLUG000000001";
 const UNION = "recUNION000000001";
 
 const merchant = (id, fields) => ({ id, fields: { "Label Price DPD": 16, "Label Price UPS": 17.5, ...fields } });
-const order = (id, client, tracking, status = "Fulfilled") => ({ id, fields: { "Order ID": `ORD-${id.slice(-3)}`, Client: [client], "Tracking Number": tracking, "Fulfillment Status": status } });
+const order = (id, client, tracking, status = "Fulfilled", shopify = "") => ({ id, fields: { "Order ID": `ORD-${id.slice(-3)}`, ...(shopify ? { "Shopify Order Number": shopify } : {}), Client: [client], "Tracking Number": tracking, "Fulfillment Status": status } });
 const parcel = (tracking, carrier, created, status = "Delivered", extra = {}) => ({
   id: Math.floor(Math.random() * 1e6), tracking_number: tracking, carrier: { code: carrier }, date_created: created,
   status: { message: status }, shipment: { name: carrier === "dpd" ? "DPD Home" : "UPS® Standard" }, ...extra
@@ -97,8 +97,9 @@ function setup({ extraOrders = [], extraParcels = [], labelInvoices = [] } = {})
       order("recORD0000000001", APLUG, "05163003338141"),
       order("recORD0000000002", APLUG, "1Z3C79D9 6836 587837"),
       // two orders in one parcel
-      order("recORD0000000003", APLUG, "05163003338189"),
-      order("recORD0000000004", APLUG, "05163003338189"),
+      order("recORD0000000003", APLUG, "05163003338189", "Fulfilled", "21653"),
+      order("recORD0000000004", APLUG, "05163003338189", "Fulfilled", "21653"),
+      order("recORD0000000012", APLUG, "05163003338189"),
       // a cancelled order whose parcel went out
       order("recORD0000000005", APLUG, "05163003338160", "Cancelled"),
       // before the start
@@ -132,6 +133,7 @@ function setup({ extraOrders = [], extraParcels = [], labelInvoices = [] } = {})
 test("helpers: trackings, days, VAT route", () => {
   assert.deepEqual(trackingsOf(" 1Z 0VW 755 91 9127 3420, 05163003338141\n05163003338141"), ["1Z0VW75591912734 20".replace(/\s/g, ""), "05163003338141"]);
   assert.equal(sendcloudDay("29-11-2026 10:58:10"), "2026-11-29");
+  assert.equal(orderRefs([{ order_id: "ORD-1", store_order: "#21959" }, { order_id: "ORD-2", store_order: "" }]), "#21959 (ORD-1), ORD-2");
   assert.equal(labelVatPlan("Poland").label, "VAT0");
   assert.equal(labelVatPlan("Poland").withVatNumber, true);
   assert.equal(labelVatPlan("Netherlands").label, "VAT21");
@@ -149,7 +151,8 @@ test("list: only our labels of the store, from its start up to the month's end",
   const byTracking = Object.fromEntries(out.labels.map((l) => [l.tracking, l]));
   assert.equal(byTracking["05163003338141"].price, 16);
   assert.equal(byTracking["1Z3C79D96836587837"].price, 17.5);
-  assert.deepEqual(byTracking["05163003338189"].orders, ["ORD-003", "ORD-004"]);
+  assert.deepEqual(byTracking["05163003338189"].orders, ["ORD-003", "ORD-004", "ORD-012"]);
+  assert.equal(byTracking["05163003338189"].order_refs, "#21653 (ORD-003, ORD-004), ORD-012");
   assert.equal(byTracking["05163003338189"].ticked, true);
   // Cancelled order, parcel out: shown, but not ticked to begin with.
   assert.equal(byTracking["05163003338160"].ticked, false);
@@ -186,7 +189,7 @@ test("book: one reverse-charged invoice, a Label Invoices row, and the labels ar
   assert.equal(body.sale_type, "service");
   assert.equal(body.invoice_lines.length, 3);
   assert.ok(body.invoice_lines.every((l) => l.vat_type_id === 775036437 && l.account_id === 245273564));
-  assert.equal(body.invoice_lines[2].extended_description, "05163003338189 · ORD-003, ORD-004 · 07-11-2026");
+  assert.equal(body.invoice_lines[2].extended_description, "05163003338189 · #21653 (ORD-003, ORD-004), ORD-012 · 07-11-2026");
 
   const row = base.writes.find((w) => w.op === "create" && w.table === "Label Invoices");
   assert.equal(row.fields["Payment Status"], "Open");

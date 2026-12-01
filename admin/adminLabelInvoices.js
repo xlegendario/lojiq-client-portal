@@ -152,7 +152,7 @@ export function labelInvoiceBody({ plan, labels, contact, storeName, period, dat
       distance_sale: false,
       invoice_lines: labels.map((label) => ({
         description: `Shipping label ${label.carrier_name}`,
-        extended_description: [label.tracking, label.orders.join(", "), dutchDay(label.day)].filter(Boolean).join(" · "),
+        extended_description: [label.tracking, label.order_refs, dutchDay(label.day)].filter(Boolean).join(" · "),
         price_per_unit: String(label.price),
         vat_rate: "",
         vat_type_id: plan.vatTypeId,
@@ -166,7 +166,27 @@ export function labelInvoiceBody({ plan, labels, contact, storeName, period, dat
 
 // One line per label on the Label Invoices row; the tracking first, as
 // invoicedTrackings reads it.
-export const trackingLine = (label) => [label.tracking, label.carrier_name, `€${label.price.toFixed(2)}`, label.orders.join(", "), dutchDay(label.day)].join("  ");
+export const trackingLine = (label) => [label.tracking, label.carrier_name, `€${label.price.toFixed(2)}`, label.order_refs, dutchDay(label.day)].join("  ");
+
+/*
+ * The orders on a label as the store knows them: its own order number first,
+ * ours after it. "#21653 (ORD-031129, ORD-031130), ORD-030924" - two of our
+ * orders can be one of theirs, and an order without their number keeps ours.
+ */
+export function orderRefs(orders) {
+  const groups = new Map();
+  for (const o of orders || []) {
+    const key = text(o.store_order) ? `#${text(o.store_order).replace(/^#/, "")}` : "";
+    if (!groups.has(key)) groups.set(key, []);
+    if (text(o.order_id)) groups.get(key).push(text(o.order_id));
+  }
+  const out = [];
+  for (const [key, ids] of groups) {
+    if (!key) out.push(...ids);
+    else out.push(ids.length ? `${key} (${ids.join(", ")})` : key);
+  }
+  return out.join(", ");
+}
 
 export function pickContact(contacts, storeName) {
   const list = Array.isArray(contacts) ? contacts : [];
@@ -232,7 +252,7 @@ export function createLabelInvoicesStore({ airtable, rompslomp, sendcloud, today
     const name = store.name.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
     const records = await selectAll(ORDERS, {
       formula: `AND({Tracking Number} != '', FIND('${name}', ARRAYJOIN({Store Name}))${since})`,
-      fields: ["Order ID", "Client", "Tracking Number", "Fulfillment Status"]
+      fields: ["Order ID", "Shopify Order Number", "Client", "Tracking Number", "Fulfillment Status"]
     });
 
     const byTracking = new Map();
@@ -240,7 +260,7 @@ export function createLabelInvoicesStore({ airtable, rompslomp, sendcloud, today
       if (first(r.fields?.Client) !== store.id) continue;
       for (const tracking of trackingsOf(r.fields?.["Tracking Number"])) {
         if (!byTracking.has(tracking)) byTracking.set(tracking, []);
-        byTracking.get(tracking).push({ id: r.id, order_id: text(r.fields?.["Order ID"]), status: text(r.fields?.["Fulfillment Status"]) });
+        byTracking.get(tracking).push({ id: r.id, order_id: text(r.fields?.["Order ID"]), store_order: text(r.fields?.["Shopify Order Number"]), status: text(r.fields?.["Fulfillment Status"]) });
       }
     }
     return byTracking;
@@ -302,6 +322,7 @@ export function createLabelInvoicesStore({ airtable, rompslomp, sendcloud, today
         service: text(parcel.shipment?.name),
         status,
         orders: orders.map((o) => o.order_id).filter(Boolean),
+        order_refs: orderRefs(orders),
         order_statuses: [...new Set(orders.map((o) => o.status).filter(Boolean))],
         price,
         blocked,
