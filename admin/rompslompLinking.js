@@ -225,13 +225,16 @@ export function planLinks({ payments = [], allPayments = [], docs, lookups = {} 
   };
 
   // One expense with this line text, of this total (sign: an expense is paid by a minus).
-  const checkExpense = (p, label, { credit = false } = {}) => {
+  // paid: a bulk payment's own purchase may already be paid by it (a run
+  // stopped half-way); the web then checks that this payment booked it.
+  const checkExpense = (p, label, { credit = false, paid = false } = {}) => {
     const found = docs.byLine.get(label) || [];
     if (!found.length) return { error: `no expense "${label}"` };
     const fit = found.filter((e) => cents(expenseTotal(e)) === cents(-Number(p.amount)));
     if (!fit.length) return { error: `"${label}" is € ${found.map((e) => expenseTotal(e).toFixed(2)).join(" / ")}, the payment is € ${round2(p.amount).toFixed(2)}` };
     // Only open ones; a credit expense is never in selection=unpaid, the web pick list decides.
     const open = credit ? fit : fit.filter((e) => docs.unpaidExpenseIds.has(e.id));
+    if (!open.length && paid && fit.length === 1) return { target: { ...expenseTarget(fit[0], label), paid: true } };
     if (!open.length) return { error: `"${label}" is already paid` };
     if (open.length > 1) return { error: `${open.length} open expenses "${label}" of this amount` };
     return { target: expenseTarget(open[0], label) };
@@ -239,9 +242,9 @@ export function planLinks({ payments = [], allPayments = [], docs, lookups = {} 
 
   // The open expenses with this line text for these prices, one per price:
   // all of them open, and no open one left over (that would be a guess).
-  const checkExpenses = (label, prices) => {
+  const checkExpenses = (label, prices, { paid = false } = {}) => {
     if (prices.length === 1) {
-      const r = checkExpense({ amount: -prices[0] }, label);
+      const r = checkExpense({ amount: -prices[0] }, label, { paid });
       return r.target ? { targets: [r.target] } : r;
     }
     const found = docs.byLine.get(label) || [];
@@ -416,11 +419,14 @@ export function planLinks({ payments = [], allPayments = [], docs, lookups = {} 
       const items = [];
       let error = "";
       for (const id of ids) {
-        const r = checkExpenses(`Purchase Order ${id}`, units.filter((u) => u.orderId === id).map((u) => u.price));
+        const r = checkExpenses(`Purchase Order ${id}`, units.filter((u) => u.orderId === id).map((u) => u.price), { paid: units.length > 1 });
         if (!r.targets) { error = r.error; break; }
         items.push(...r.targets);
       }
       if (error) { toReview(p, `Payment Note ${code}: ${error}`); continue; }
+      if (items.length && items.every((t) => t.paid)) { toReview(p, `Payment Note ${code}: every purchase is already paid`); continue; }
+      // Already paid ones first: the web books on from there.
+      items.sort((a, b) => Number(Boolean(b.paid)) - Number(Boolean(a.paid)));
       const contacts = [...new Set(items.map((t) => t.contact))];
       if (contacts.length !== 1) { toReview(p, `Payment Note ${code}: purchases from ${contacts.length} contacts (${contacts.slice(0, 3).join(", ")})`); continue; }
 

@@ -395,3 +395,19 @@ test("twin expenses on the web: each pair takes its own row", () => {
   assert.notEqual(first, second);
   assert.match(choosePick(rows, item, { twins: 3 }).error, /2 rows/);
 });
+
+test("a bulk payment stopped half-way is planned again with its paid purchases first", () => {
+  const docs = indexDocuments({
+    invoices: [],
+    expenses: [expense(1, "Purchase Order ORD-1", 100, "Zhuoyi"), expense(2, "Purchase Order ORD-2", 155, "Zhuoyi")],
+    unpaidExpenseIds: new Set([1])
+  });
+  const p = (id, code) => pay(id, -255, `Naam: DongyiOmschrijving: ${code}IBAN: DK22`);
+  const units = [{ unit: "PCS-1", orderId: "ORD-1", price: 100 }, { unit: "PCS-2", orderId: "ORD-2", price: 155 }];
+  const plan = planLinks({ payments: [p(1, "MO20261111")], allPayments: [], docs, lookups: { paymentCode: new Map([["MO20261111", units]]) } });
+  assert.deepEqual(plan.link[0].target.items.map((t) => [t.id, Boolean(t.paid)]), [[2, true], [1, false]]);
+  const allPaid = planLinks({ payments: [p(1, "MO20261111")], allPayments: [], docs: { ...docs, unpaidExpenseIds: new Set() }, lookups: { paymentCode: new Map([["MO20261111", units]]) } });
+  assert.match(allPaid.review[0].reason, /every purchase is already paid/);
+  const single = planLinks({ payments: [pay(2, -155, "Naam: DongyiOmschrijving: MO20261112IBAN: DK22")], allPayments: [], docs, lookups: { paymentCode: new Map([["MO20261112", [units[1]]]]) } });
+  assert.match(single.review[0].reason, /already paid/);
+});
