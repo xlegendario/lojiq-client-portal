@@ -11,14 +11,16 @@
 // Every run is kept in Supabase (rompslomp_link_runs), saved as it goes, so a
 // restart of the service (any push) loses nothing but the run itself; a run
 // still "running" at start-up is marked interrupted. One run at a time. The
-// daily run starts from 06:00 Amsterdam time, checked hourly, so a restart
-// cannot skip a day.
+// daily runs start from 06:00 and 14:00 Amsterdam time (Dario, 02-12-2026),
+// checked every 15 minutes, so a restart cannot skip one or run one twice.
 
 import express from "express";
 import fs from "fs";
 import { runLinking } from "./rompslompWeb.js";
 import { xlsx } from "./xlsxWriter.js";
 
+const DAILY_HOURS = [6, 14];
+const DAILY_BY = "Daily linking";
 const text = (v) => (v == null ? "" : String(v)).trim();
 
 const RULE = {
@@ -209,15 +211,28 @@ export function mountRompslompLinking(router, { deps, db = null, internalSecret 
   });
 
   if (daily) {
-    let lastDay = "";
-    const tick = () => {
-      const [day, hour] = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Amsterdam", dateStyle: "short", timeStyle: "short" }).format(new Date()).split(" ");
-      if (day === lastDay || Number(hour.slice(0, 2)) < 6) return;
-      lastDay = day;
-      start({ dry: false, by: "Daily linking" });
+    // The slot a moment falls in, Amsterdam time: "2026-12-02 06", or "" before 06:00.
+    const slotOf = (date) => {
+      const [day, hour] = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Amsterdam", dateStyle: "short", timeStyle: "short" }).format(date).split(" ");
+      const h = [...DAILY_HOURS].reverse().find((x) => Number(hour.slice(0, 2)) >= x);
+      return h == null ? "" : `${day} ${String(h).padStart(2, "0")}`;
     };
-    setTimeout(tick, 5 * 60_000).unref?.();
-    setInterval(tick, 60 * 60_000).unref?.();
+    let lastSlot = "";
+    const tick = async () => {
+      const slot = slotOf(new Date());
+      if (!slot || slot === lastSlot || running) return;
+      // A restart (any push) must not run a slot twice: the last daily run
+      // that finished or is going counts; an interrupted one is run again.
+      if (stored) {
+        const [row] = await db.get(`rompslomp_link_runs?started_by=eq.${encodeURIComponent(DAILY_BY)}&status=in.(done,running)&select=started_at&order=started_at.desc&limit=1`).catch(() => [null]);
+        if (row && slotOf(new Date(row.started_at)) === slot) { lastSlot = slot; return; }
+      }
+      lastSlot = slot;
+      start({ dry: false, by: DAILY_BY });
+    };
+    const safe = () => tick().catch((err) => console.error("[rompslomp linking] daily:", err.message));
+    setTimeout(safe, 5 * 60_000).unref?.();
+    setInterval(safe, 15 * 60_000).unref?.();
   }
 
   return { start, last: () => last };

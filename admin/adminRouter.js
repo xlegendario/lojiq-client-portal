@@ -689,7 +689,7 @@ export function createAdminPortal({ usersJson, sessionSecret, airtableToken, air
     internalSecret: services.counterOffersSecret,
     audit,
     pageFile: pageFile ? path.join(path.dirname(pageFile), "admin-rompslomp-linking.html") : "",
-    daily: false
+    daily: true
   });
 
   // Partner Stock: what a partner keeps here that is not ours until it sells
