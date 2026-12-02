@@ -1866,7 +1866,7 @@ export function createAdminPortal({ usersJson, sessionSecret, airtableToken, air
         ok: true,
         xml: result.xml,
         filename: result.filename,
-        message: `${result.count} transfer${result.count === 1 ? "" : "s"} (${amount}) in ${result.filename}${markPaid ? `; ${result.marked} unit${result.marked === 1 ? "" : "s"} marked Paid` : ""}.`
+        message: `${result.count} transfer${result.count === 1 ? "" : "s"} (${amount}) in ${result.filename}${markPaid ? `; ${result.marked} unit${result.marked === 1 ? "" : "s"} marked Paid, Payment Note ${result.batch}` : "; not marked Paid, so Rompslomp cannot find the batch's units yet"}.`
       });
     } catch (err) {
       if (err instanceof PayoutError) return res.status(err.status).json({ error: err.message });

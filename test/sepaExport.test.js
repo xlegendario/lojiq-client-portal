@@ -61,7 +61,7 @@ const unit = (item, amount, seller, extra = {}) => ({
   "Item ID": item, "Final Purchase Price": amount, "Payment Status": "To Pay", "Seller ID": [seller], "Ticket Number": `ORD-0${item.slice(-5)}`, ...extra
 });
 
-test("exportPayouts: single units keep their note, a bulk payment gets total (code)", async () => {
+test("exportPayouts: one transfer per unit or per bulk; every unit gets the batch id as Payment Note", async () => {
   const airtable = fakeAirtable(
     {
       recAAAAAAAAAAAAA1: unit("CS-10001", 100, "recSELLERAAAAAAA1"),
@@ -82,11 +82,9 @@ test("exportPayouts: single units keep their note, a bulk payment gets total (co
   assert.match(result.xml, /<Ustrd>ORD-010001 CS-10001<\/Ustrd>/);
   assert.match(result.xml, /<Ustrd>MON20263011<\/Ustrd>/);
   assert.match(result.xml, /<InstdAmt Ccy="EUR">100\.00<\/InstdAmt>/);
-  assert.deepEqual(airtable.updates.map((u) => u.fields), [
-    { "Payment Status": "Paid" },
-    { "Payment Status": "Paid", "Payment Note": "100 (MON20263011)" },
-    { "Payment Status": "Paid", "Payment Note": "100 (MON20263011)" }
-  ]);
+  // ING books the file as one batch payment: its id is every unit's Payment Note.
+  assert.match(result.batch, /^KCP-\d{14}$/);
+  assert.deepEqual(airtable.updates.map((u) => u.fields), Array(3).fill({ "Payment Status": "Paid", "Payment Note": `200 (${result.batch})` }));
 });
 
 test("exportPayouts refuses without IBAN, off To Pay, a past date, or a bulk over two sellers", async () => {

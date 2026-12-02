@@ -137,6 +137,15 @@ export function orderIdsIn(value) {
   return [...new Set([...text(value).matchAll(/\b(ORD|POFF|EXTD|MWTB|EORD)[-\s]?(\d{4,7})\b/gi)].map((m) => `${m[1].toUpperCase()}-${m[2]}`))];
 }
 
+/**
+ * A Payment Export batch (admin/sepaExport.js) as ING books it: one
+ * "Verzamelbetaling" line, "Batch ID: KCP-20261202093824", for every transfer
+ * in the file (02-12-2026). The units carry it as their Payment Note.
+ */
+export function batchIdIn(value) {
+  return text(value).match(/\bKCP-\d{14}\b/)?.[0] || "";
+}
+
 /** Payment Note codes, "MON20260211" / "AKA20260808-2". */
 export function paymentCodesIn(value) {
   return [...new Set([...text(value).matchAll(/\b([A-Z]{2,5}20\d{6}(?:-\d+)?)\b/g)].map((m) => m[1]))];
@@ -381,9 +390,11 @@ export function planLinks({ payments = [], allPayments = [], docs, lookups = {} 
       continue;
     }
 
-    // Outgoing
-    const codes = paymentCodesIn(all);
-    const orders = orderIdsIn(all);
+    // Outgoing. An ING batch line is not "Naam: …Omschrijving: …", so its
+    // batch id is read from the whole text; it stands for every unit in it.
+    const batchId = amount < 0 ? batchIdIn(d) : "";
+    const codes = batchId ? [batchId] : paymentCodesIn(all);
+    const orders = batchId ? [] : orderIdsIn(all);
     if (!codes.length && !orders.length) { skip("outgoing without a reference"); continue; }
     if (bank.returned) { toReview(p, "returned payment (Reden:)"); continue; }
 
@@ -403,7 +414,8 @@ export function planLinks({ payments = [], allPayments = [], docs, lookups = {} 
       // Paid a little less than the units (Dario, 01-12-2026): linked anyway,
       // the difference left open and put on Dario's list.
       const short = round2(sum + amount);
-      if (short < 0 || short > BULK_DIFFERENCE_MAX) { toReview(p, `Payment Note ${code}: ${units.length} units add up to € ${sum.toFixed(2)}, the payment is € ${round2(-amount).toFixed(2)}`); continue; }
+      // A batch is ours, made from these very units: to the cent.
+      if (short < 0 || short > (batchId ? 0 : BULK_DIFFERENCE_MAX)) { toReview(p, `Payment Note ${code}: ${units.length} units add up to € ${sum.toFixed(2)}, the payment is € ${round2(-amount).toFixed(2)}`); continue; }
       const noOrder = units.filter((u) => !u.orderId);
       if (noOrder.length) { toReview(p, `Payment Note ${code}: no order for ${noOrder.slice(0, 5).map((u) => u.unit).join(", ")}`); continue; }
       const ids = [...new Set(units.map((u) => u.orderId))];
@@ -428,15 +440,16 @@ export function planLinks({ payments = [], allPayments = [], docs, lookups = {} 
       // Already paid ones first: the web books on from there.
       items.sort((a, b) => Number(Boolean(b.paid)) - Number(Boolean(a.paid)));
       const contacts = [...new Set(items.map((t) => t.contact))];
-      if (contacts.length !== 1) { toReview(p, `Payment Note ${code}: purchases from ${contacts.length} contacts (${contacts.slice(0, 3).join(", ")})`); continue; }
+      // A batch pays many sellers at once; the batch id and the sum stand in for the names.
+      if (contacts.length !== 1 && !batchId) { toReview(p, `Payment Note ${code}: purchases from ${contacts.length} contacts (${contacts.slice(0, 3).join(", ")})`); continue; }
 
       if (items.length === 1 && !short) {
-        if (!namesMatch(bank.name, items[0].contact)) { toReview(p, `name "${bank.name}" ≠ "${items[0].contact}"`, { target: items[0] }); continue; }
+        if (!batchId && !namesMatch(bank.name, items[0].contact)) { toReview(p, `name "${bank.name}" ≠ "${items[0].contact}"`, { target: items[0] }); continue; }
         toLink(p, "bank_payment_note", items[0], { reference: `${code} → ${ids[0]}` });
       } else {
         // Paid to whoever the seller names (Jimmy, Shanghai: changing names),
         // so the code, one seller and the sum to the cent stand in for the name.
-        toLink(p, "bank_payment_note_bulk", { kind: "expenses", id: `bulk:${code}`, number: `${items.length} purchases (${code})`, contact: contacts[0], total: sum, items, difference: short, code },
+        toLink(p, "bank_payment_note_bulk", { kind: "expenses", id: `bulk:${code}`, number: `${items.length} purchases (${code})`, contact: batchId && contacts.length > 1 ? `${contacts.length} sellers` : contacts[0], total: sum, items, difference: short, code },
           { reference: `${code} → ${ids.length} units${short ? `, € ${short.toFixed(2)} short` : ""}` });
       }
       continue;

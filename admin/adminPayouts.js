@@ -421,11 +421,17 @@ export async function exportPayouts({ payments, executionDate, markPaid = false,
   const messageId = `KCP-${stamp.toISOString().replace(/\D/g, "").slice(0, 14)}`;
   const file = buildPain001({ messageId, createdAt: stamp, executionDate, payments: transfers });
 
+  // ING books the whole file as one "Verzamelbetaling" with this id, whatever
+  // the file asks (02-12-2026). That one bank payment is what every unit in it
+  // was paid with, so the id is their Payment Note; the Rompslomp linking finds
+  // the units back by it.
+  const batchTotal = Math.round(transfers.reduce((s, t) => s + cents(t.amount), 0)) / 100;
+  const batchNote = `${Number(batchTotal.toFixed(2))} (${messageId})`;
   let marked = 0;
   if (markPaid) {
     for (const t of transfers) {
       for (const u of t.units) {
-        await airtable.update(UNIT_TABLE, u.id, { "Payment Status": "Paid", ...(t.note ? { "Payment Note": t.note } : {}) });
+        await airtable.update(UNIT_TABLE, u.id, { "Payment Status": "Paid", "Payment Note": batchNote });
         marked += 1;
       }
     }
@@ -436,7 +442,8 @@ export async function exportPayouts({ payments, executionDate, markPaid = false,
     filename: `seller-payouts-${executionDate}-${messageId.slice(4)}.xml`,
     count: transfers.length,
     units: [...rows.values()].map((u) => ({ id: u.id, item: u.item, seller: u.seller.id })),
-    total: Math.round(transfers.reduce((s, t) => s + cents(t.amount), 0)) / 100,
+    total: batchTotal,
+    batch: messageId,
     marked
   };
 }

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { expenseTotal, indexDocuments, invoiceNumbersIn, namesMatch, parseBankLine, paymentCodesIn, planLinks, sneakerAskOrderNumber, KRUISPOSTEN_PATH, ING_PATH } from "../admin/rompslompLinking.js";
+import { batchIdIn, expenseTotal, indexDocuments, invoiceNumbersIn, namesMatch, parseBankLine, paymentCodesIn, planLinks, sneakerAskOrderNumber, KRUISPOSTEN_PATH, ING_PATH } from "../admin/rompslompLinking.js";
 import { choosePick, modalBody, parsePaymentRows, parsePickRows, runLinking, searchFor, webAmount } from "../admin/rompslompWeb.js";
 
 const cents = (n) => Math.round(Number(n) * 100);
@@ -410,4 +410,27 @@ test("a bulk payment stopped half-way is planned again with its paid purchases f
   assert.match(allPaid.review[0].reason, /every purchase is already paid/);
   const single = planLinks({ payments: [pay(2, -155, "Naam: DongyiOmschrijving: MO20261112IBAN: DK22")], allPayments: [], docs, lookups: { paymentCode: new Map([["MO20261112", [units[1]]]]) } });
   assert.match(single.review[0].reason, /already paid/);
+});
+
+test("an ING batch (Payment Export) is booked over the purchases of every seller in it, to the cent", () => {
+  assert.equal(batchIdIn("Batch ID: KCP-20261202093824 Totaal 11 posten"), "KCP-20261202093824");
+  const docs = indexDocuments({
+    invoices: [],
+    expenses: [expense(1, "Purchase Order ORD-1", 100, "Anna"), expense(2, "Purchase Order MWTB-000002", 150, "Bob BV")],
+    unpaidExpenseIds: new Set([1, 2])
+  });
+  const units = [{ unit: "CS-1", orderId: "ORD-1", price: 100 }, { unit: "OUT-2", orderId: "MWTB-000002", price: 150 }];
+  const plan = (amount) => planLinks({
+    payments: [pay(1, amount, "Batch ID: KCP-20261202093824 Totaal 2 posten Valutadatum: 02-12-2026")],
+    docs,
+    lookups: { paymentCode: new Map([["KCP-20261202093824", units]]) }
+  });
+  const ok = plan(-250);
+  assert.equal(ok.link.length, 1);
+  assert.equal(ok.link[0].rule, "bank_payment_note_bulk");
+  assert.equal(ok.link[0].target.items.length, 2);
+  assert.equal(ok.link[0].target.contact, "2 sellers");
+  // A batch is ours: no slack for a short payment.
+  assert.equal(plan(-245).link.length, 0);
+  assert.match(plan(-245).review[0].reason, /KCP-20261202093824/);
 });

@@ -2361,14 +2361,14 @@
 
     $("actionTitle").textContent = `Payment Export · ${units} ${units === 1 ? "unit" : "units"} · ${money.format(sumOf(payable.flatMap((g) => g.rows)))}`;
     $("actionText").classList.remove("blocked");
-    $("actionText").textContent = "A SEPA file for ING Zakelijk (import batch), paid from Payout by Kickz Caviar B.V. Each transfer gets its own line on the statement, so Rompslomp can link it by its description.";
+    $("actionText").textContent = "A SEPA file for ING Zakelijk (import batch), paid from Payout by Kickz Caviar B.V. ING books it as one batch payment; marked Paid, the units get its batch id as Payment Note, so Rompslomp can book it over their purchases.";
 
     $("actionInputs").innerHTML =
       `<label class="note" style="display:flex;gap:8px;align-items:center">Payment date <input class="input" type="date" id="sepaDate" value="${esc(preview.today)}" min="${esc(preview.today)}" style="width:auto"></label>` +
       payable.map((g, i) => {
         const sum = sumOf(g.rows);
         const bulk = g.rows.length > 1
-          ? `<label class="note" style="display:flex;gap:8px;align-items:center;margin-top:6px;cursor:pointer"><input type="checkbox" id="sepaBulk${i}" data-sepa-bulk="${i}"> Bulk payment: one transfer of ${esc(money.format(sum))} with this code as Payment Note</label><input class="input" id="sepaCode${i}" maxlength="20" value="${esc(codeOf(g))}" style="display:none">`
+          ? `<label class="note" style="display:flex;gap:8px;align-items:center;margin-top:6px;cursor:pointer"><input type="checkbox" id="sepaBulk${i}" data-sepa-bulk="${i}"> Bulk payment: one transfer of ${esc(money.format(sum))} with this code in the description</label><input class="input" id="sepaCode${i}" maxlength="20" value="${esc(codeOf(g))}" style="display:none">`
           : "";
         return `<p class="note"><strong>${esc(g.seller.name)}</strong> · ${esc(g.iban.replace(/(.{4})/g, "$1 ").trim())} · ${g.rows.length} · ${esc(money.format(sum))}<br>${esc(g.rows.map((row) => [row.reference_id, row.item].filter(Boolean).join(" ")).join(", "))}</p>${bulk}`;
       }).join("") +

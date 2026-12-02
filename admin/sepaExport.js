@@ -3,12 +3,12 @@
 // Seller payouts as a SEPA credit transfer file (pain.001.001.03), the batch
 // file ING Zakelijk imports: upload it, check the batch, approve it once
 // (30-11-2026). One payment per transfer: a single unit, or a seller's units
-// together as a bulk payment with a Payment Note code.
+// together as a bulk payment with a code in its description.
 //
-// Batch booking is off on purpose. With it on, ING books the whole batch as
-// one line on the statement, and the Rompslomp linking (rompslompLinking.js)
-// needs each transfer as its own bank line with its own description: "ORD-x"
-// for a single unit, the Payment Note code for a bulk payment.
+// Batch booking is asked off, but ING Zakelijk books the file as one
+// "Verzamelbetaling" anyway ("Batch ID: <MsgId>", seen 02-12-2026). The units
+// therefore get the batch id as Payment Note, and the Rompslomp linking books
+// that one bank line over their purchases (batchIdIn in rompslompLinking.js).
 
 const text = (value) => (value === null || value === undefined ? "" : String(value).trim());
 

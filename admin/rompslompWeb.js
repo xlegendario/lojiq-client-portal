@@ -15,7 +15,7 @@
 // Never Rompslomp's own "Auto-inboeken" (book_predictions): it proposed the
 // wrong supplier for € 110 on 05-11-2026.
 
-import { KRUISPOSTEN_PATH, ING_PATH, indexDocuments, parseBankLine, paymentCodesIn, planLinks, sneakerAskOrderNumber } from "./rompslompLinking.js";
+import { KRUISPOSTEN_PATH, ING_PATH, batchIdIn, indexDocuments, parseBankLine, paymentCodesIn, planLinks, sneakerAskOrderNumber } from "./rompslompLinking.js";
 
 const round2 = (n) => Math.round(Number(n) * 100) / 100;
 const text = (v) => (v == null ? "" : String(v)).trim();
@@ -293,6 +293,8 @@ export async function loadLookups({ airtable, payments }) {
   }
 
   const codes = [...new Set(payments.filter((p) => Number(p.amount) < 0).flatMap((p) => {
+    const batch = batchIdIn(p.description);
+    if (batch) return [batch];
     const b = parseBankLine(p.description);
     return paymentCodesIn(`${b.about} ${b.kenmerk}`);
   }))];
