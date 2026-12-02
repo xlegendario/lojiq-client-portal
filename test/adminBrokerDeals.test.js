@@ -142,7 +142,11 @@ function shop({ sales = [SALE], lines = [], offers = [], pairs = [], partner_sto
       const [op, ...rest] = String(value).split(".");
       const wanted = rest.join(".").replace(/^\(|\)$/g, "").split(",").map((v) => v.replace(/"/g, ""));
 
-      out = out.filter((row) => (op === "in" ? wanted.includes(String(row[key])) : String(row[key]) === wanted[0]));
+      out = out.filter((row) => (
+        op === "in" ? wanted.includes(String(row[key]))
+        : op === "gt" ? Number(row[key]) > Number(wanted[0])
+        : String(row[key]) === wanted[0]
+      ));
     }
 
     return out;
@@ -415,6 +419,73 @@ test("a pair is added with both prices and nothing computed between them", async
   assert.equal(row.offered, 150);
   assert.equal(tables.deal_lines.length, 1);
   assert.equal(tables.deal_lines[0].vat_filter, "margin");
+});
+
+test("three of a pair go on as three lines, one round each", async () => {
+  const { store, tables } = shop();
+
+  const row = await store.addLine({ saleId: SALE.id, sku: "dv1748-601", size: "44", buyerPrice: 180, payout: 150, quantity: 3 });
+
+  assert.equal(row.added, 3);
+  assert.equal(tables.deal_lines.length, 3);
+  assert.ok(tables.deal_lines.every((l) => l.status === "draft" && l.payout === 150 && l.sku === "DV1748-601"));
+  assert.equal(new Set(tables.deal_lines.map((l) => l.id)).size, 3, "each its own line");
+});
+
+test("a quantity that is not a whole number of pairs is refused", async () => {
+  const { store, tables } = shop();
+
+  for (const quantity of [0, -1, 1.5, 51, "x"]) {
+    await assert.rejects(
+      store.addLine({ saleId: SALE.id, sku: "dv1748-601", size: "44", buyerPrice: 180, payout: 150, quantity }),
+      /How many/
+    );
+  }
+
+  assert.equal(tables.deal_lines.length, 0);
+});
+
+// EXTD-000197: an equal ask sent half the deal to the wrong consignor.
+test("a pair can be meant for one consignor, and only if he holds enough", async () => {
+  const { store, tables } = shop();
+
+  tables.consignment_inventory = [
+    { id: "ci-1", seller_id: "SE-00633", sku: "DV1748-601", size: "44", quantity: 2 },
+    { id: "ci-2", seller_id: "SE-00652", sku: "DV1748-601", size: "44", quantity: 9 }
+  ];
+
+  const row = await store.addLine({
+    saleId: SALE.id, sku: "dv1748-601", size: "44", buyerPrice: 180, payout: 150, quantity: 2, sellerId: "se-00633"
+  });
+
+  assert.equal(row.chosen_seller_id, "SE-00633");
+  assert.ok(tables.deal_lines.every((l) => l.preferred_seller_id === "SE-00633"));
+
+  await assert.rejects(
+    store.addLine({ saleId: SALE.id, sku: "dv1748-601", size: "44", payout: 150, quantity: 3, sellerId: "SE-00633" }),
+    /only has 2/
+  );
+
+  await assert.rejects(
+    store.addLine({ saleId: SALE.id, sku: "dv1748-601", size: "43", payout: 150, sellerId: "SE-00633" }),
+    /is not holding/
+  );
+
+  await assert.rejects(
+    store.addLine({ saleId: SALE.id, sku: "dv1748-601", size: "44", payout: 150, sellerId: "Tomas" }),
+    /not a Seller ID/
+  );
+
+  assert.equal(tables.deal_lines.length, 2);
+});
+
+test("leaving the consignor open writes no choice on the line", async () => {
+  const { store, tables } = shop();
+
+  const row = await store.addLine({ saleId: SALE.id, sku: "dv1748-601", size: "44", buyerPrice: 180, payout: 150 });
+
+  assert.equal(row.chosen_seller_id, "");
+  assert.equal("preferred_seller_id" in tables.deal_lines[0], false);
 });
 
 test("a pair that is already out with a consignor is dropped, not deleted", async () => {

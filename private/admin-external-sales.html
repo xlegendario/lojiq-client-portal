@@ -286,6 +286,8 @@
     .deal-pair .what strong { display: block; font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .deal-pair .cash { flex: 0 0 104px; }
     .deal-pair .filter { flex: 0 0 120px; }
+    .deal-pair .qty, .deal-heads .qty { flex: 0 0 58px; }
+    .deal-pair .who, .deal-heads .who { flex: 0 0 170px; min-width: 0; }
     .deal-pair .drop { flex: 0 0 auto; padding: 0 8px; }
     /* What the two amounts are, over the columns they sit in. Placeholders
        cannot do this job: they are gone the moment a number is typed. */
@@ -613,6 +615,8 @@
         <label>Chosen</label>
         <div class="deal-heads">
           <span class="what"></span>
+          <span class="qty">Qty</span>
+          <span class="who">Ask who</span>
           <span class="cash">Our offer</span>
           <span class="cash">Ask price</span>
           <span class="drop"></span>
@@ -1355,7 +1359,7 @@
                     <div class="sub">${esc(o.product_name ? o.sku : "nobody is holding this")}${o.vat_filter !== "all" ? ` · ${esc(o.vat_filter)}` : ""}</div>
                   </td>
                   <td>${esc(o.size || "—")}</td>
-                  <td>${esc(o.party || o.seller_id || "—")}<div class="sub">${esc(o.vat_type || "")}</div></td>
+                  <td>${esc(o.party || o.seller_id || (o.chosen_seller_id ? `only ${o.chosen_seller_id}` : "—"))}<div class="sub">${esc(o.vat_type || "")}</div></td>
                   <td class="money">${o.asks > 0 ? esc(euro(o.asks)) : "—"}</td>
                   <td class="money">${o.offered > 0 ? esc(euro(o.offered)) : "—"}</td>
                   <td class="money">${o.countered
@@ -1721,6 +1725,28 @@
       const ours = ["own", "partner"].includes(pair.source);
       const cost = ours ? pair.cost : pair.ask;
 
+      /*
+       * How many, and who to ask.
+       *
+       * A pair of ours or a partner's is one unit with nobody to ask, so
+       * those two stay empty. For consignment stock "Cheapest" is the old
+       * behaviour; naming a consignor asks him and nobody else - two men at
+       * the same price are not always the same deal (EXTD-000197).
+       */
+      const askable = ours ? [] : (pair.holders || []).filter((holder) => !holder.partner);
+      const held = askable.reduce((sum, holder) => sum + (Number(holder.quantity) || 0), 0);
+
+      const whoField = ours
+        ? `<span class="who"></span>`
+        : `<select class="select who" name="seller_id" title="Who gets the confirmation request">
+            <option value="">Cheapest</option>
+            ${askable.map((holder) => `<option value="${esc(holder.seller_id)}">${esc(holder.party || holder.seller_id)} · ${esc(String(holder.quantity))}× · ${esc(euro(holder.ask))}</option>`).join("")}
+          </select>`;
+
+      const qtyField = ours
+        ? `<span class="qty"></span>`
+        : `<input class="input qty" name="quantity" type="number" min="1" step="1" max="${held || 50}" value="1" title="How many of this pair">`;
+
       row.innerHTML = `
         <div class="what" title="${esc(`${pair.product_name || pair.sku} · ${pair.sku} · ${pair.size}`)}">
           <strong>${esc(pair.product_name || pair.sku)}</strong>
@@ -1728,9 +1754,29 @@
             ? `${pair.source === "partner" ? esc(pair.seller_id || "partner") : "ours"} · cost ${esc(euro(cost))}`
             : `asks ${esc(euro(cost))}`}</span>
         </div>
+        ${qtyField}
+        ${whoField}
         <input class="input cash" name="payout" type="number" step="0.01" min="0" placeholder="We pay" value="${cost || ""}"${ours ? " readonly" : ""}>
         <input class="input cash" name="buyer_price" type="number" step="0.01" min="0" placeholder="Buyer pays">
         <button class="btn ghost drop" type="button" data-droprow aria-label="Take this pair off">✕</button>`;
+
+      /*
+       * Picking a consignor starts "we pay" at what HE asks, the way the
+       * row starts at the cheapest ask - and the most you can ask him for
+       * is what he holds.
+       */
+      const who = row.querySelector('[name="seller_id"]');
+
+      if (who) {
+        who.addEventListener("change", () => {
+          const holder = askable.find((h) => h.seller_id === who.value);
+          const qty = row.querySelector('[name="quantity"]');
+
+          row.querySelector('[name="payout"]').value = (holder ? holder.ask : cost) || "";
+          qty.max = String(holder ? holder.quantity : held || 50);
+          if (Number(qty.value) > Number(qty.max)) qty.value = qty.max;
+        });
+      }
 
       return row;
     }
@@ -1966,6 +2012,8 @@
         partner_stock_id: row.dataset.partner || "",
         sku: row.dataset.sku,
         size: row.dataset.size,
+        quantity: Number(row.querySelector('[name="quantity"]')?.value) || 1,
+        seller_id: row.querySelector('[name="seller_id"]')?.value || "",
         payout: Number(row.querySelector('[name="payout"]').value),
         buyer_price: row.querySelector('[name="buyer_price"]').value ? Number(row.querySelector('[name="buyer_price"]').value) : null,
         /*
@@ -1975,6 +2023,10 @@
          */
         vat_filter: $("dealFilter").value
       }));
+
+      const many = rows.find((row) => !Number.isInteger(row.quantity) || row.quantity < 1);
+
+      if (many) { toast(`${many.sku} ${many.size}: how many?`); return; }
 
       const half = rows.find((row) => !(row.payout > 0));
 
@@ -2021,11 +2073,13 @@
 
         $("dealDialog").close();
 
+        const pairs = rows.reduce((sum, row) => sum + (row.source === "consignment" ? row.quantity : 1), 0);
+
         toast(failed.length
           ? `${failed.length} pair${failed.length === 1 ? "" : "s"} did not go on: ${failed[0]}`
           : dealDialogFor
-            ? `${rows.length} pair${rows.length === 1 ? "" : "s"} added.`
-            : `${out.deal_id} for ${buyer ? buyer.label : fresh} · ${rows.length} pair${rows.length === 1 ? "" : "s"}.`);
+            ? `${pairs} pair${pairs === 1 ? "" : "s"} added.`
+            : `${out.deal_id} for ${buyer ? buyer.label : fresh} · ${pairs} pair${pairs === 1 ? "" : "s"}.`);
 
         await openDraft(out.id);
       } catch (err) {

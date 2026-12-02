@@ -186,6 +186,8 @@ export function lineRow(line, offer = null, previous = null) {
 
     offer_id: text(line.offer_id),
     seller_id: text(offer?.seller_id),
+    // Who the broker said to ask, when he did not leave it to the cheapest.
+    chosen_seller_id: text(line.preferred_seller_id),
     seller_record_id: text(offer?.seller_record_id),
     party: "",
     vat_type: text(offer?.vat_type),
@@ -705,7 +707,7 @@ export function createBrokerDealsStore({ db, airtable, tellKickz = null, signupU
    * checked against the holder's asking price when the offer goes out, not
    * here - the stock moves, and a line may sit for an hour.
    */
-  async function addLine({ saleId, sku, size, buyerPrice, payout, vatFilter = "all", productName = "", brand = "", imageUrl = "", allowLoss = false } = {}) {
+  async function addLine({ saleId, sku, size, buyerPrice, payout, vatFilter = "all", productName = "", brand = "", imageUrl = "", allowLoss = false, sellerId = "", quantity = 1 } = {}) {
     const sale = await loadSale(saleId);
 
     if (text(sale.stage) !== "negotiating" && text(sale.payment_status) === "paid") {
@@ -729,6 +731,43 @@ export function createBrokerDealsStore({ db, airtable, tellKickz = null, signupU
     }
 
     /*
+     * How many of the same pair.
+     *
+     * A buyer asking for three of a size is one decision, not three trips
+     * through the search. Still one line per pair underneath: each is its
+     * own round, and one consignor can say yes to two and no to the third.
+     */
+    const count = quantity === undefined || quantity === null || quantity === "" ? 1 : Number(quantity);
+
+    if (!Number.isInteger(count) || count < 1 || count > 50) {
+      throw new BrokerDealsError("How many of this pair? Between 1 and 50.");
+    }
+
+    /*
+     * Who to ask, when it should not simply be the cheapest.
+     *
+     * Two consignors at the same price and only one of them is the man this
+     * buyer deals with (EXTD-000197, 02-12-2026). Checked here against what
+     * he is really holding, so a typo or an empty shelf is refused now
+     * rather than turning into a line nobody can be asked for.
+     */
+    const only = text(sellerId).toUpperCase();
+
+    if (only) {
+      if (!/^SE-\d{3,}$/.test(only)) throw new BrokerDealsError("That is not a Seller ID.");
+
+      const his = await db.get(
+        `consignment_inventory?select=quantity&sku=eq.${encodeURIComponent(style)}` +
+        `&size=eq.${encodeURIComponent(which)}&seller_id=eq.${encodeURIComponent(only)}&quantity=gt.0`
+      ).catch(() => []);
+
+      const held = (his || []).reduce((sum, row) => sum + (Number(row.quantity) || 0), 0);
+
+      if (held < 1) throw new BrokerDealsError(`${only} is not holding ${style} in ${which}.`, 409);
+      if (held < count) throw new BrokerDealsError(`${only} only has ${held} of ${style} in ${which}.`, 409);
+    }
+
+    /*
      * What the pair is, from the stock itself.
      *
      * A broker types a SKU and a size; the name, the brand and the picture
@@ -741,7 +780,7 @@ export function createBrokerDealsStore({ db, airtable, tellKickz = null, signupU
       `&size=eq.${encodeURIComponent(which)}&quantity=gt.0&limit=1`
     ).catch(() => []);
 
-    const [line] = await db.insert("deal_lines", [{
+    const one = {
       sale_id: sale.id,
       sku: style,
       size: which,
@@ -751,10 +790,16 @@ export function createBrokerDealsStore({ db, airtable, tellKickz = null, signupU
       vat_filter: text(vatFilter),
       buyer_price: buyer > 0 ? round2(buyer) : null,
       payout: round2(owed),
-      status: "draft"
-    }]);
+      status: "draft",
+      ...(only ? { preferred_seller_id: only } : {})
+    };
 
-    return lineRow(line, null);
+    const made = await db.insert("deal_lines", Array.from({ length: count }, () => ({ ...one })));
+
+    // The first as before, so one pair reads exactly as it always did.
+    return count === 1
+      ? lineRow(made[0], null)
+      : { ...lineRow(made[0], null), added: made.length, lines: made.map((line) => lineRow(line, null)) };
   }
 
   /*
@@ -2197,7 +2242,9 @@ export function mountBrokerDeals(router, { store, audit = null }) {
         productName: req.body?.product_name,
         brand: req.body?.brand,
         imageUrl: req.body?.image_url,
-        allowLoss: req.body?.allow_loss === true
+        allowLoss: req.body?.allow_loss === true,
+        sellerId: req.body?.seller_id,
+        quantity: req.body?.quantity
       }));
     } catch (err) {
       send(res, err);
