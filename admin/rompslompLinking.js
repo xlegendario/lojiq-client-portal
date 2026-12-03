@@ -143,7 +143,7 @@ export function orderIdsIn(value) {
  * in the file (02-12-2026). The units carry it as their Payment Note.
  */
 export function batchIdIn(value) {
-  return text(value).match(/\bKCP-\d{14}\b/)?.[0] || "";
+  return text(value).match(/\bKCP-\d{14}(?!\d)/)?.[0] || "";
 }
 
 /** Payment Note codes, "MON20260211" / "AKA20260808-2". */

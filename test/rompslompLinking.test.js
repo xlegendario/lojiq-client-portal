@@ -413,7 +413,7 @@ test("a bulk payment stopped half-way is planned again with its paid purchases f
 });
 
 test("an ING batch (Payment Export) is booked over the purchases of every seller in it, to the cent", () => {
-  assert.equal(batchIdIn("Batch ID: KCP-20261202093824 Totaal 11 posten"), "KCP-20261202093824");
+  assert.equal(batchIdIn("Batch ID: KCP-20261202093824Totaal 11 postenValutadatum: 02-12-2026"), "KCP-20261202093824");
   const docs = indexDocuments({
     invoices: [],
     expenses: [expense(1, "Purchase Order ORD-1", 100, "Anna"), expense(2, "Purchase Order MWTB-000002", 150, "Bob BV")],
@@ -421,7 +421,7 @@ test("an ING batch (Payment Export) is booked over the purchases of every seller
   });
   const units = [{ unit: "CS-1", orderId: "ORD-1", price: 100 }, { unit: "OUT-2", orderId: "MWTB-000002", price: 150 }];
   const plan = (amount) => planLinks({
-    payments: [pay(1, amount, "Batch ID: KCP-20261202093824 Totaal 2 posten Valutadatum: 02-12-2026")],
+    payments: [pay(1, amount, "Batch ID: KCP-20261202093824Totaal 2 postenValutadatum: 02-12-2026")],
     docs,
     lookups: { paymentCode: new Map([["KCP-20261202093824", units]]) }
   });
