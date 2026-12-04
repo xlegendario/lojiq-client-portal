@@ -2368,6 +2368,8 @@
         <label style="display:flex;gap:6px;align-items:center;cursor:pointer"><input type="radio" name="sepaSource" value="ing" checked> ING (SEPA file)</label>
         <label style="display:flex;gap:6px;align-items:center;cursor:${preview.mollie ? "pointer" : "not-allowed"};opacity:${preview.mollie ? 1 : 0.5}" title="${preview.mollie ? "" : "Mollie is not set up on the server yet"}"><input type="radio" name="sepaSource" value="mollie" ${preview.mollie ? "" : "disabled"}> Mollie (instant, approve in the Mollie app)</label>
       </div>` +
+      (preview.mollie_account ? `<p class="note">Mollie: ${esc(preview.mollie_account.name || "Business Account")} · ${esc(preview.mollie_account.iban.replace(/(.{4})/g, "$1 ").trim())} · balance ${esc(money.format(preview.mollie_account.balance || 0))}</p>` : "") +
+      (preview.mollie_error ? `<p class="note" style="color:var(--bad, #d05050)">Mollie: ${esc(preview.mollie_error)}</p>` : "") +
       `<label class="note" id="sepaDateRow" style="display:flex;gap:8px;align-items:center">Payment date <input class="input" type="date" id="sepaDate" value="${esc(preview.today)}" min="${esc(preview.today)}" style="width:auto"></label>` +
       payable.map((g, i) => {
         const sum = sumOf(g.rows);

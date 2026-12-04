@@ -94,6 +94,26 @@ export function createMollieBusiness({ env = process.env, fetchImpl = fetch, now
 
   return {
     payingAccount,
+    /**
+     * The account as Mollie has it right now, with its balance: proves the
+     * token and the signature work. Shown in the Payment Export dialog.
+     */
+    async accountStatus() {
+      const wanted = text(env.MOLLIE_BUSINESS_IBAN).replace(/\s+/g, "").toUpperCase();
+      const data = await call("GET", "/v2/business-accounts/accounts");
+      const list = data?._embedded?.businessAccounts || [];
+      const found = (wanted && list.find((a) => text(a.accountDetails?.iban).replace(/\s+/g, "").toUpperCase() === wanted)) ||
+        list.find((a) => a.status === "active") || list[0];
+      if (!found) throw new MollieBusinessError("Mollie: no business account found for this token.");
+      const iban = text(found.accountDetails?.iban).replace(/\s+/g, "").toUpperCase();
+      return {
+        iban,
+        name: text(found.accountDetails?.name || found.accountDetails?.accountHolderName),
+        status: text(found.status),
+        balance: Number(found.balance?.total?.value),
+        ibanMatches: !wanted || wanted === iban
+      };
+    },
     /** One draft transfer, waiting for approval in the Mollie app. */
     async createDraftTransfer({ name, iban, amount, description, idempotencyKey }) {
       const from = await payingAccount();

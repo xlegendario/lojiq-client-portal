@@ -1819,13 +1819,32 @@ export function createAdminPortal({ usersJson, sessionSecret, airtableToken, air
   });
 
   // Payment Export (admin/sepaExport.js): the IBAN found per unit first, for the dialog.
+  let mollieBusiness = null;
   router.post("/api/admin/payouts/sepa-preview", async (req, res) => {
     try {
       const rows = await loadPayoutRows(airtable, req.body?.ids, { openReturns: returns.openByUnit });
+      // Mollie's account and balance, so the dialog shows the token works before paying.
+      let mollie = false;
+      let mollieAccount = null;
+      let mollieError = "";
+      if (mollieBusinessConfigured()) {
+        try {
+          mollieBusiness ||= createMollieBusiness();
+          mollieAccount = await mollieBusiness.accountStatus();
+          mollie = mollieAccount.ibanMatches && mollieAccount.status === "active";
+          if (!mollieAccount.ibanMatches) mollieError = `MOLLIE_BUSINESS_IBAN does not match the account Mollie gives (${mollieAccount.iban}).`;
+          else if (mollieAccount.status !== "active") mollieError = `The Mollie account is ${mollieAccount.status}.`;
+        } catch (err) {
+          mollieError = err.message;
+          console.error("[admin] mollie account check failed:", err.message);
+        }
+      }
       res.json({
         ok: true,
         today: amsterdamDay(new Date()),
-        mollie: mollieBusinessConfigured(),
+        mollie,
+        mollie_account: mollieAccount,
+        mollie_error: mollieError,
         rows: rows.map((row) => ({
           id: row.id, item: row.item, amount: row.amount, status: row.status, reference_id: row.reference_id,
           seller_key: row.seller_record_id, seller: row.seller, iban: row.iban, return: row.return || null
@@ -1879,7 +1898,6 @@ export function createAdminPortal({ usersJson, sessionSecret, airtableToken, air
 
   // The same payments from the Mollie Business Account (admin/mollieBusiness.js):
   // draft transfers, approved in the Mollie app, then paid instantly.
-  let mollieBusiness = null;
   router.post("/api/admin/payouts/mollie-pay", async (req, res) => {
     try {
       if (!mollieBusinessConfigured()) return res.status(503).json({ error: "Mollie is not set up on the server yet (MOLLIE_BUSINESS_TOKEN)." });

@@ -105,3 +105,15 @@ test("payPayoutsViaMollie: a draft per payment; bulk gets total (code), a failed
   ]);
   assert.deepEqual(result.failed, [{ name: "Kees", amount: 25, items: ["CS-10004"], error: "Mollie: insufficient balance" }]);
 });
+
+test("accountStatus reads the account and balance and checks the IBAN in the env", async () => {
+  const body = { _embedded: { businessAccounts: [{ id: "ba_1", status: "active", accountDetails: { name: "Payout by Kickz Caviar", iban: "NL95MLLE1234567890" }, balance: { total: { currency: "EUR", value: "5000.00" } } }] } };
+  const fetchImpl = async (url) => {
+    assert.equal(url, "https://api.mollie.com/v2/business-accounts/accounts");
+    return { ok: true, status: 200, json: async () => body };
+  };
+  const ok = await createMollieBusiness({ env: { MOLLIE_BUSINESS_TOKEN: "access_t", MOLLIE_BUSINESS_IBAN: "NL95 MLLE 1234 5678 90" }, fetchImpl }).accountStatus();
+  assert.deepEqual(ok, { iban: "NL95MLLE1234567890", name: "Payout by Kickz Caviar", status: "active", balance: 5000, ibanMatches: true });
+  const off = await createMollieBusiness({ env: { MOLLIE_BUSINESS_TOKEN: "access_t", MOLLIE_BUSINESS_IBAN: "NL21INGB0109644271" }, fetchImpl }).accountStatus();
+  assert.equal(off.ibanMatches, false);
+});
