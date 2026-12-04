@@ -4299,6 +4299,8 @@ function isValidWtbSize(size) {
 // what an amount they type actually means before they commit to it. No
 // prices here - just which scale they are working in.
 app.get("/api/shop/buyer", async (req, res) => {
+  // Which store, for the log: "no linked seller record" is fixed per store in Merchants.
+  let storeName = "";
   try {
     const merchantId = asText(req.query.merchant_id);
 
@@ -4307,6 +4309,7 @@ app.get("/api/shop/buyer", async (req, res) => {
     }
 
     const merchant = await getCachedMerchant(merchantId);
+    storeName = merchant?.store_name || "";
 
     if (refuseShopForApiStore(merchant, res)) return;
 
@@ -4319,7 +4322,7 @@ app.get("/api/shop/buyer", async (req, res) => {
       consignor: buyer.consignor
     });
   } catch (err) {
-    console.error("Shop buyer context failed:", err);
+    console.error(`Shop buyer context failed for merchant ${asText(req.query.merchant_id) || "?"}${storeName ? ` (${storeName})` : ""}:`, err.message);
     res.status(500).json({ error: "Failed to load buyer details", details: err.message });
   }
 });
