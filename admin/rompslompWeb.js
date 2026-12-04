@@ -16,6 +16,7 @@
 // wrong supplier for € 110 on 05-11-2026.
 
 import { syncMollieToRompslomp } from "./mollieRompslompSync.js";
+import { writeMolliePayouts } from "./molliePayoutBooking.js";
 import { BANK_PATHS, KRUISPOSTEN_PATH, batchIdIn, indexDocuments, parseBankLine, paymentCodesIn, planLinks, sneakerAskOrderNumber } from "./rompslompLinking.js";
 
 const round2 = (n) => Math.round(Number(n) * 100) / 100;
@@ -25,6 +26,8 @@ const cents = (n) => Math.round(Number(n) * 100);
 const WEB = "https://app.rompslomp.nl";
 export const COMPANY_SLUG = "payout-by-kickz-caviar-b-v";
 const KRUISPOSTEN_LABEL = "Activa • Liquide middelen • Kruisposten";
+const KRUISPOSTEN = { id: 950141831, path: KRUISPOSTEN_PATH };
+const BANK_LABEL = (p) => (/mollie/.test(text(p.account_path)) ? "Mollie" : /ing_custom/.test(text(p.account_path)) ? "ING" : "Kruisposten");
 
 // ------------------------------------------------------------------ parsing
 
@@ -187,7 +190,7 @@ export function createRompslompWeb({ email, password, slug = COMPANY_SLUG, fetch
      * A journal entry from a bank payment for its whole amount: the bank on
      * its own side, `toLabel` (as Rompslomp names the account) on the other.
      */
-    async bookToAccount(paymentId, { toLabel, description }) {
+    async bookToAccount(paymentId, { toLabel = "", toName = "", description }) {
       const res = await page(`${base}/boekingen/new_from_payment?payment_id=${paymentId}`, { xhr: true });
       const form = modalBody(res.body);
       const action = decode(form.match(/<form[^>]+action="([^"]*\/boekingen\?[^"]*)"/)?.[1] || "");
@@ -197,7 +200,10 @@ export function createRompslompWeb({ email, password, slug = COMPANY_SLUG, fetch
       const select = form.match(/<select[^>]+name="transfer\[transfer_lines_attributes\]\[0\]\[account_id\]"[\s\S]*?<\/select>/)?.[0] || "";
       const options = [...select.matchAll(/<option([^>]*)>([^<]*)<\/option>/g)].map((m) => ({ id: m[1].match(/value="(\d+)"/)?.[1] || "", selected: /selected/.test(m[1]), label: decode(m[2]).trim() }));
       const fromId = options.find((o) => o.selected)?.id || "";
-      const toId = options.find((o) => o.label === toLabel)?.id || "";
+      // By its full label, or by its own name ("… • Lening Mollie Capital") when that is one option only.
+      const named = toName ? options.filter((o) => o.label.split("•").pop().trim() === toName) : [];
+      const toId = (toLabel ? options.find((o) => o.label === toLabel)?.id : named.length === 1 ? named[0].id : "") || "";
+      if (!toId && toName) throw new RompslompWebError(`The journal form has ${named.length} accounts named "${toName}".`);
       const amount = Number(value("transfer[transfer_lines_attributes][0][amount]"));
       if (!fromId || !toId || !amount) throw new RompslompWebError(`Journal form incomplete (from ${fromId || "?"}, to ${toId || "?"}, amount ${amount || "?"}).`);
 
@@ -236,7 +242,7 @@ function mollieReview(sync) {
 }
 
 const WEB_ACCOUNT = { Kruisposten: "kruisposten", ING: "bank-zakelijk-ing", Mollie: "bank-zakelijk-mollie" };
-const RULE_ORDER = ["kruispost_sales", "kruispost_purchase", "woovin_document", "woovin_fees", "bank_invoice", "sneakerask", "bank_expense", "bank_payment_note", "bank_payment_note_bulk", "woovin_bank", "own_transfer"];
+const RULE_ORDER = ["kruispost_sales", "kruispost_purchase", "woovin_document", "woovin_fees", "bank_invoice", "sneakerask", "bank_expense", "bank_payment_note", "bank_payment_note_bulk", "woovin_bank", "own_transfer", "mollie_document", "mollie_account", "mollie_capital_loan", "mollie_bank"];
 
 /** What to type into the payments search to find this payment back. */
 export function searchFor(row) {
@@ -385,7 +391,20 @@ export async function runLinking({ deps, dry = true, verify = false, limit = Inf
 
   const lookups = await loadLookups({ airtable, payments: ours });
   const docs = indexDocuments({ invoices, expenses, unpaidExpenseIds: new Set(unpaidExpenses.map((e) => e.id)) });
+
+  // Mollie payouts: their Kruisposten payments first, so this run links them
+  // (admin/molliePayoutBooking.js). Dry: only planned, shown in the plan.
+  let payouts = null;
+  if (deps.molliePayouts) {
+    payouts = await writeMolliePayouts({ deps: { ...deps.molliePayouts, rompslomp }, unbooked: ours, allPayments, docs, kruisposten: KRUISPOSTEN, dry, log })
+      .catch((err) => { log(`mollie payouts failed: ${err.message}`); return { made: [], review: [], error: err.message }; });
+    ours.push(...payouts.made);
+    allPayments.push(...payouts.made);
+  }
   const plan = planLinks({ payments: ours, allPayments, docs, lookups });
+  if (payouts) plan.review.unshift(...payouts.review.map(({ payment, reason }) => ({
+    payment_id: payment.id, paid_at: text(payment.paid_at).slice(0, 10), amount: Number(payment.amount), account: BANK_LABEL(payment), description: text(payment.description), reason
+  })), ...(payouts.error ? [{ payment_id: "", paid_at: "", amount: 0, account: "", description: "", reason: `Mollie payouts not written: ${payouts.error}` }] : []));
 
   const wanted = plan.link
     .filter((r) => !rules || rules.includes(r.rule))
@@ -479,7 +498,9 @@ export async function runLinking({ deps, dry = true, verify = false, limit = Inf
           }
           result = { ok: true };
         } else if (row.target.kind === "account") {
-          result = await web.bookToAccount(payment.id, { toLabel: KRUISPOSTEN_LABEL, description: row.reference.replace(/ \(.*$/, "") });
+          result = await web.bookToAccount(payment.id, row.target.label
+            ? { toName: row.target.label, description: row.reference.replace(/ \(.*$/, "") }
+            : { toLabel: KRUISPOSTEN_LABEL, description: row.reference.replace(/ \(.*$/, "") });
         } else {
           const kind = row.target.kind === "invoice" ? "earning" : "expense";
           const choice = choosePick(await web.pick(kind, payment.id, row.target.number, "all"), row);

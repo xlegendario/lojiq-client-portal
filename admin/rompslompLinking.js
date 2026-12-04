@@ -24,8 +24,11 @@
 // Everything that has a reference of ours but fails one of these checks goes
 // on the review list, with the reason; nothing is ever guessed. Lines without
 // any reference of ours (card payments, PayPal, Mollie, …) are left alone.
-// Mollie payouts stay out on purpose: 25% of each payout goes to a loan, and
-// how that is booked has not been decided.
+//   5. Mollie payouts (04-12-2026): admin/molliePayoutBooking.js writes a
+//      Kruisposten payment per invoice, the costs and the Mollie Capital
+//      repayment ("Mollie payout <ref>: …"); those are linked here to their
+//      invoice or account, and the bank line to Kruisposten once they add up.
+//      The loan itself (Funding for MollieCapital) → Lening Mollie Capital.
 //   4. The Mollie Business Account (04-12-2026) is a bank like ING: its lines
 //      go through 2. and 3. as well, and money between it and ING is booked
 //      on Kruisposten on both sides.
@@ -35,6 +38,8 @@ const text = (v) => (v == null ? "" : String(v)).trim();
 const cents = (n) => Math.round(Number(n) * 100);
 
 export const KRUISPOSTEN_PATH = "activa.liquid_assets.kruisposten_custom";
+// Rompslomp account names the Mollie payout lines are booked to.
+const MOLLIE_ACCOUNTS = { kosten: "Mollie fees", "aflossing Mollie Capital": "Lening Mollie Capital", "rente Mollie Capital": "Rente lasten" };
 // A bulk payment up to this much short of its units is still linked; the
 // difference stays open and goes on Dario's list (his choice, 01-12-2026).
 export const BULK_DIFFERENCE_MAX = 25;
@@ -279,6 +284,7 @@ export function planLinks({ payments = [], allPayments = [], docs, lookups = {} 
   const claims = new Map();
 
   const woovinBank = [];
+  const mollieBank = [];
 
   // Customers with open invoices, read once when first needed.
   let contacts = null;
@@ -328,6 +334,12 @@ export function planLinks({ payments = [], allPayments = [], docs, lookups = {} 
         // Fee expense lines read "Woovin payout invoice #N · ORD-x · fee".
         const r = checkExpense(p, `Woovin payout invoice #${m[2]}`);
         r.target ? toLink(p, "woovin_fees", r.target) : toReview(p, r.error);
+      } else if ((m = d.match(/^Mollie payout ([\d.]+): (KC\d{6}-\d+) \(/))) {
+        const r = checkInvoice(p, m[2]);
+        r.target ? toLink(p, "mollie_document", r.target) : toReview(p, r.error);
+      } else if ((m = d.match(/^Mollie payout ([\d.]+): (kosten|aflossing Mollie Capital|rente Mollie Capital)$/))) {
+        const name = MOLLIE_ACCOUNTS[m[2]];
+        toLink(p, "mollie_account", { kind: "account", id: name, number: name, label: name, contact: "Mollie", total: round2(p.amount) }, { reference: `Mollie payout ${m[1]} ${m[2]}` });
       } else {
         toReview(p, "Kruisposten payment not made by our flows");
       }
@@ -359,6 +371,14 @@ export function planLinks({ payments = [], allPayments = [], docs, lookups = {} 
     const woovin = /WOOVIN B\.V\./i.test(bank.name) && all.match(/Payout (\d+)/i);
     if (woovin) { woovinBank.push({ p, number: woovin[1] }); continue; }
 
+    // ---- 5. Mollie payouts and the Mollie Capital loan
+    const payout = /Mollie/i.test(bank.name) && d.match(/REF\s*T?(\d{6,}\.\d{4}\.\d{2})/);
+    if (payout) { mollieBank.push({ p, reference: payout[1] }); continue; }
+    if (/Funding for MollieCapital/i.test(d)) {
+      if (amount <= 0) { toReview(p, "Mollie Capital line going out"); continue; }
+      toLink(p, "mollie_capital_loan", { kind: "account", id: "Lening Mollie Capital", number: "Lening Mollie Capital", label: "Lening Mollie Capital", contact: bank.name, total: round2(amount) }, { reference: "Lening Mollie Capital" });
+      continue;
+    }
     if (/Mollie/i.test(bank.name) || /Mollie/i.test(d)) { skip("Mollie (out of scope)"); continue; }
 
     // ---- 2. Bank lines with a reference
@@ -491,6 +511,18 @@ export function planLinks({ payments = [], allPayments = [], docs, lookups = {} 
     if (!ours.length) { toReview(p, `Woovin payout #${number} is not booked yet (upload its PDF in Finance › Woovin Payouts)`); continue; }
     if (cents(sum) !== cents(p.amount)) { toReview(p, `Woovin payout #${number}: Kruisposten payments add up to € ${sum.toFixed(2)}, the bank line is € ${round2(p.amount).toFixed(2)}`); continue; }
     toLink(p, "woovin_bank", { kind: "account", id: "kruisposten", number: "Kruisposten", contact: "WOOVIN B.V.", total: sum }, { reference: `Woovin payout #${number} (${ours.length} payments)` });
+  }
+
+  // ---- Mollie payout bank lines: the payout's Kruisposten payments have to add up.
+  for (const { p, reference } of mollieBank) {
+    const tag = `Mollie payout ${reference}:`;
+    const lines = [...allPayments, ...payments].filter((x) => text(x.account_path) === KRUISPOSTEN_PATH && text(x.description).startsWith(tag));
+    const ours = [...new Map(lines.map((x) => [x.id, x])).values()];
+    const sum = round2(ours.reduce((s, x) => s + Number(x.amount), 0));
+    // Not written: molliePayoutBooking.js put the reason on the list already, or the payout is from before it.
+    if (!ours.length) { skip("Mollie payout not written"); continue; }
+    if (cents(sum) !== cents(p.amount)) { toReview(p, `Mollie payout ${reference}: Kruisposten payments add up to € ${sum.toFixed(2)}, the bank line is € ${round2(p.amount).toFixed(2)}`); continue; }
+    toLink(p, "mollie_bank", { kind: "account", id: "kruisposten", number: "Kruisposten", contact: "Mollie", total: sum }, { reference: `Mollie payout ${reference} (${ours.length} payments)` });
   }
 
   // ---- One payment per document.

@@ -34,7 +34,11 @@ const RULE = {
   bank_payment_note: "2. ING out → Payment Note",
   bank_payment_note_bulk: "2. ING out → Payment Note, several purchases",
   woovin_bank: "3. Woovin payout → Kruisposten",
-  own_transfer: "4. Mollie ↔ ING → Kruisposten"
+  own_transfer: "4. Mollie ↔ ING → Kruisposten",
+  mollie_document: "5. Mollie payout → invoice",
+  mollie_account: "5. Mollie payout → costs / loan / interest",
+  mollie_capital_loan: "5. Mollie Capital loan received",
+  mollie_bank: "5. Mollie payout bank line → Kruisposten"
 };
 
 // What is kept of a row: enough to read it back, not the whole plan.

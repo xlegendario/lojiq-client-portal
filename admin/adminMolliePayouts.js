@@ -246,12 +246,13 @@ export function createMolliePayoutsStore({ airtable, db, token = "", profileId =
    * or deals, and their invoice numbers. What no batch knows is listed
    * apart - those are the links made by hand in Mollie.
    */
-  async function get(settlementId) {
+  // index: batchIndex(), when many payouts are read in one go.
+  async function get(settlementId, { index: given = null } = {}) {
     if (!/^[\w.-]+$/.test(text(settlementId))) throw new PayoutsError("Unknown payout.");
 
     const settlement = await mollie(`/settlements/${encodeURIComponent(text(settlementId))}`);
     const payments = await settlementPayments(text(settlementId));
-    const index = indexBatches(await allBatches());
+    const index = given || indexBatches(await allBatches());
 
     const matched = payments.map((payment) => ({ payment, ...batchForPayment(index, payment) }));
     const batches = [...new Set(matched.map((m) => m.batch).filter(Boolean))];
@@ -304,7 +305,15 @@ export function createMolliePayoutsStore({ airtable, db, token = "", profileId =
     return row;
   }
 
-  return { configured, list, get, setBooked };
+  return {
+    configured,
+    list,
+    get,
+    setBooked,
+    batchIndex: async () => indexBatches(await allBatches()),
+    // Any GET on the Mollie API with this token (molliePayoutBooking.js).
+    mollie
+  };
 }
 
 export function mountMolliePayouts(router, { store, audit, pageFile }) {

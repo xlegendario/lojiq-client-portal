@@ -69,5 +69,6 @@ test("Mollie lines are linked like ING lines; Mollie ↔ ING goes to Kruisposten
   assert.equal(by[2].reference, "Overboeking eigen rekening van Mollie");
   assert.equal(by[4].rule, "bank_expense");
   assert.match(plan.review.find((r) => r.payment_id === 3).reason, /no line of € 0\.01 on the other account/);
-  assert.equal(plan.skipped["Mollie (out of scope)"], 1);
+  // A payout without its Kruisposten payments: molliePayoutBooking.js writes those first.
+  assert.equal(plan.skipped["Mollie payout not written"], 1);
 });

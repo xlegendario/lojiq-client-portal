@@ -515,14 +515,15 @@ export function createAdminPortal({ usersJson, sessionSecret, airtableToken, air
   // Mollie payouts: what ING paid out, split into the payments in it and the
   // invoices behind them (admin/adminMolliePayouts.js,
   // private/admin-mollie-payouts.html).
+  const molliePayoutsStore = createMolliePayoutsStore({
+    airtable,
+    db: createSupabaseRest({ supabaseUrl, serviceKey, fetchImpl }),
+    token: services.mollieReportingToken,
+    profileId: services.mollieProfileId,
+    fetchImpl
+  });
   mountMolliePayouts(router, {
-    store: createMolliePayoutsStore({
-      airtable,
-      db: createSupabaseRest({ supabaseUrl, serviceKey, fetchImpl }),
-      token: services.mollieReportingToken,
-      profileId: services.mollieProfileId,
-      fetchImpl
-    }),
+    store: molliePayoutsStore,
     audit,
     pageFile: pageFile ? path.join(path.dirname(pageFile), "admin-mollie-payouts.html") : ""
   });
@@ -686,7 +687,9 @@ export function createAdminPortal({ usersJson, sessionSecret, airtableToken, air
       web: createRompslompWeb({ email: process.env.ROMPSLOMP_WEB_EMAIL || "", password: process.env.ROMPSLOMP_WEB_PASSWORD || "", fetchImpl }),
       airtable,
       // The Mollie Business Account's lines are written to Rompslomp first (admin/mollieRompslompSync.js).
-      mollie: mollieBusinessConfigured() ? createMollieBusiness({ fetchImpl }) : null
+      mollie: mollieBusinessConfigured() ? createMollieBusiness({ fetchImpl }) : null,
+      // Mollie payouts booked through Kruisposten (admin/molliePayoutBooking.js).
+      molliePayouts: molliePayoutsStore.configured ? { store: molliePayoutsStore, mollie: molliePayoutsStore.mollie } : null
     },
     db: createSupabaseRest({ supabaseUrl, serviceKey, fetchImpl }),
     internalSecret: services.counterOffersSecret,
