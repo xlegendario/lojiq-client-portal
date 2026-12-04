@@ -24,8 +24,11 @@
 // Everything that has a reference of ours but fails one of these checks goes
 // on the review list, with the reason; nothing is ever guessed. Lines without
 // any reference of ours (card payments, PayPal, Mollie, …) are left alone.
-// Mollie is out on purpose: 25% of each payout goes to a loan, and how that is
-// booked has not been decided.
+// Mollie payouts stay out on purpose: 25% of each payout goes to a loan, and
+// how that is booked has not been decided.
+//   4. The Mollie Business Account (04-12-2026) is a bank like ING: its lines
+//      go through 2. and 3. as well, and money between it and ING is booked
+//      on Kruisposten on both sides.
 
 const round2 = (n) => Math.round(Number(n) * 100) / 100;
 const text = (v) => (v == null ? "" : String(v)).trim();
@@ -36,6 +39,12 @@ export const KRUISPOSTEN_PATH = "activa.liquid_assets.kruisposten_custom";
 // difference stays open and goes on Dario's list (his choice, 01-12-2026).
 export const BULK_DIFFERENCE_MAX = 25;
 export const ING_PATH = "activa.liquid_assets.bank_zakelijk_ing_custom";
+// The Mollie Business Account (04-12-2026), its lines written by
+// admin/mollieRompslompSync.js in ING's format, so they are read the same way.
+export const MOLLIE_PATH = "activa.liquid_assets.bank_zakelijk_mollie_custom";
+export const BANK_PATHS = [ING_PATH, MOLLIE_PATH];
+// Our own accounts: money between them is booked on Kruisposten on both sides.
+export const OWN_IBANS = { [ING_PATH]: "NL21INGB0109644271", [MOLLIE_PATH]: "NL05MLLE0817906495" };
 
 // ---------------------------------------------------------------- documents
 
@@ -123,7 +132,8 @@ export function parseBankLine(description) {
   const about = d.match(new RegExp(`Omschrijving:\\s*(.*?)\\s*${stop}`))?.[1] || "";
   const kenmerk = d.match(new RegExp(`Kenmerk:\\s*(.*?)\\s*${stop}`))?.[1] || "";
   const returned = /Reden:/.test(d);
-  return { name, about, kenmerk, returned, structured: /^Naam:/.test(d) };
+  const iban = d.match(/IBAN:\s*([A-Z]{2}\d{2}[A-Z0-9]+?)\s*(?=Kenmerk:|Reden:|Datum\/Tijd:|Valutadatum:|Machtiging ID:|Incassant ID:|$)/)?.[1] || "";
+  return { name, about, kenmerk, iban, returned, structured: /^Naam:/.test(d) };
 }
 
 /** Invoice numbers in free text: "KC202610-2280", "KC202610 2280", "KC2026102280". */
@@ -217,7 +227,7 @@ export function planLinks({ payments = [], allPayments = [], docs, lookups = {} 
     payment_id: p.id,
     paid_at: text(p.paid_at).slice(0, 10),
     amount: round2(p.amount),
-    account: text(p.account_path).includes("kruisposten") ? "Kruisposten" : text(p.account_path).includes("bank_zakelijk_ing") ? "ING" : text(p.account_path),
+    account: text(p.account_path).includes("kruisposten") ? "Kruisposten" : text(p.account_path) === ING_PATH ? "ING" : text(p.account_path) === MOLLIE_PATH ? "Mollie" : text(p.account_path),
     description: text(p.description)
   });
   const toReview = (p, reason, extra = {}) => review.push({ ...base(p), reason, ...extra });
@@ -324,10 +334,25 @@ export function planLinks({ payments = [], allPayments = [], docs, lookups = {} 
       continue;
     }
 
-    if (path !== ING_PATH) { skip("not ING or Kruisposten"); continue; }
+    if (!BANK_PATHS.includes(path)) { skip("not ING, Mollie or Kruisposten"); continue; }
 
     const bank = parseBankLine(d);
     const amount = Number(p.amount);
+
+    // ---- 4. Between our own accounts (Mollie ↔ ING): both lines to
+    // Kruisposten, where they cancel out. Only with the other side there, the
+    // same amount the other way within a week.
+    const other = Object.entries(OWN_IBANS).find(([at, iban]) => at !== path && iban === bank.iban.toUpperCase());
+    if (other) {
+      const day = Date.parse(text(p.paid_at).slice(0, 10));
+      const twin = allPayments.find((x) => text(x.account_path) === other[0] && cents(x.amount) === -cents(amount)
+        && Math.abs(Date.parse(text(x.paid_at).slice(0, 10)) - day) <= 7 * 86_400_000);
+      if (!twin) { toReview(p, `transfer between our own accounts: no line of € ${round2(-amount).toFixed(2)} on the other account within a week`); continue; }
+      const to = other[0] === ING_PATH ? "ING" : "Mollie";
+      toLink(p, "own_transfer", { kind: "account", id: "kruisposten", number: "Kruisposten", contact: "", total: round2(amount) },
+        { reference: `Overboeking eigen rekening ${amount < 0 ? "naar" : "van"} ${to}` });
+      continue;
+    }
     const all = `${bank.about} ${bank.kenmerk}`;
 
     // ---- 3. Woovin payouts

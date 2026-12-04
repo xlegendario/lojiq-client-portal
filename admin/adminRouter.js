@@ -684,7 +684,9 @@ export function createAdminPortal({ usersJson, sessionSecret, airtableToken, air
     deps: {
       rompslomp: returnsRompslomp,
       web: createRompslompWeb({ email: process.env.ROMPSLOMP_WEB_EMAIL || "", password: process.env.ROMPSLOMP_WEB_PASSWORD || "", fetchImpl }),
-      airtable
+      airtable,
+      // The Mollie Business Account's lines are written to Rompslomp first (admin/mollieRompslompSync.js).
+      mollie: mollieBusinessConfigured() ? createMollieBusiness({ fetchImpl }) : null
     },
     db: createSupabaseRest({ supabaseUrl, serviceKey, fetchImpl }),
     internalSecret: services.counterOffersSecret,

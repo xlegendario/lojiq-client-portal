@@ -107,6 +107,7 @@ export function createMollieBusiness({ env = process.env, fetchImpl = fetch, now
       if (!found) throw new MollieBusinessError("Mollie: no business account found for this token.");
       const iban = text(found.accountDetails?.iban).replace(/\s+/g, "").toUpperCase();
       return {
+        id: text(found.id),
         iban,
         name: text(found.accountDetails?.name || found.accountDetails?.accountHolderName),
         status: text(found.status),
@@ -126,6 +127,29 @@ export function createMollieBusiness({ env = process.env, fetchImpl = fetch, now
           description: text(description).slice(0, 140)
         }
       });
+    },
+    /**
+     * Every booked transaction on the account, oldest first, from a day on
+     * (YYYY-MM-DD, optional). Pages of 250 through the "from" cursor.
+     */
+    async listTransactions({ since = "" } = {}) {
+      const status = await this.accountStatus();
+      const id = status.id;
+      const out = [];
+      let from = "";
+      for (let page = 0; page < 200; page++) {
+        const q = new URLSearchParams({ limit: "250", sort: "asc" });
+        if (since) q.set("processedAfter", `${since}T00:00:00Z`);
+        if (from) q.set("from", from);
+        const data = await call("GET", `/v2/business-accounts/accounts/${encodeURIComponent(id)}/transactions?${q}`);
+        const rows = data?._embedded?.business_account_transactions || data?._embedded?.businessAccountTransactions || data?._embedded?.transactions || [];
+        out.push(...rows);
+        const next = data?._links?.next?.href;
+        if (!next || !rows.length) break;
+        from = new URL(next).searchParams.get("from") || "";
+        if (!from) break;
+      }
+      return out;
     },
     async getDraftTransfer(id) {
       return call("GET", `/v2/business-accounts/draft-transfers/${encodeURIComponent(id)}`);

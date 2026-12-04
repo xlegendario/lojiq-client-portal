@@ -15,7 +15,8 @@
 // Never Rompslomp's own "Auto-inboeken" (book_predictions): it proposed the
 // wrong supplier for € 110 on 05-11-2026.
 
-import { KRUISPOSTEN_PATH, ING_PATH, batchIdIn, indexDocuments, parseBankLine, paymentCodesIn, planLinks, sneakerAskOrderNumber } from "./rompslompLinking.js";
+import { syncMollieToRompslomp } from "./mollieRompslompSync.js";
+import { BANK_PATHS, KRUISPOSTEN_PATH, batchIdIn, indexDocuments, parseBankLine, paymentCodesIn, planLinks, sneakerAskOrderNumber } from "./rompslompLinking.js";
 
 const round2 = (n) => Math.round(Number(n) * 100) / 100;
 const text = (v) => (v == null ? "" : String(v)).trim();
@@ -227,8 +228,15 @@ export function createRompslompWeb({ email, password, slug = COMPANY_SLUG, fetch
 
 // --------------------------------------------------------------------- job
 
-const WEB_ACCOUNT = { Kruisposten: "kruisposten", ING: "bank-zakelijk-ing" };
-const RULE_ORDER = ["kruispost_sales", "kruispost_purchase", "woovin_document", "woovin_fees", "bank_invoice", "sneakerask", "bank_expense", "bank_payment_note", "bank_payment_note_bulk", "woovin_bank"];
+/** Mollie lines that could not be written to Rompslomp, for Dario's list. */
+function mollieReview(sync) {
+  if (!sync) return [];
+  if (sync.error) return [{ payment_id: null, paid_at: new Date().toISOString().slice(0, 10), amount: 0, account: "Mollie", description: "Mollie → Rompslomp", reason: `Mollie lines not written: ${sync.error}` }];
+  return (sync.failed || []).map((f) => ({ payment_id: null, paid_at: f.paidAt, amount: f.amount, account: "Mollie", description: f.description, reason: `not written to Rompslomp: ${f.error}` }));
+}
+
+const WEB_ACCOUNT = { Kruisposten: "kruisposten", ING: "bank-zakelijk-ing", Mollie: "bank-zakelijk-mollie" };
+const RULE_ORDER = ["kruispost_sales", "kruispost_purchase", "woovin_document", "woovin_fees", "bank_invoice", "sneakerask", "bank_expense", "bank_payment_note", "bank_payment_note_bulk", "woovin_bank", "own_transfer"];
 
 /** What to type into the payments search to find this payment back. */
 export function searchFor(row) {
@@ -356,8 +364,15 @@ export async function runLinking({ deps, dry = true, verify = false, limit = Inf
   };
   const back = (day, days) => new Date(Date.parse(day) - days * 86_400_000).toISOString().slice(0, 10);
 
+  // The Mollie Business Account's lines first, so this run can link them.
+  let mollieSync = null;
+  if (deps.mollie) {
+    mollieSync = await syncMollieToRompslomp({ mollie: deps.mollie, rompslomp, dry, log })
+      .catch((err) => { log(`mollie sync failed: ${err.message}`); return { error: err.message }; });
+  }
+
   const unbooked = await readAll("/payments?selection=unbooked", "payments");
-  const ours = unbooked.filter((p) => [KRUISPOSTEN_PATH, ING_PATH].includes(text(p.account_path)));
+  const ours = unbooked.filter((p) => [KRUISPOSTEN_PATH, ...BANK_PATHS].includes(text(p.account_path)));
   const oldest = ours.map((p) => text(p.paid_at).slice(0, 10)).filter((d) => d >= "2025-01-01").sort()[0] || new Date().toISOString().slice(0, 10);
   const since = back(oldest, 120) < "2025-09-01" ? "2025-09-01" : back(oldest, 120);
 
@@ -496,8 +511,9 @@ export async function runLinking({ deps, dry = true, verify = false, limit = Inf
     by_rule: byRule,
     linked,
     failed,
-    review: [...checks, ...plan.review],
+    review: [...checks, ...mollieReview(mollieSync), ...plan.review],
     skipped: plan.skipped,
+    mollie: mollieSync && { written: mollieSync.written?.length || 0, failed: mollieSync.failed?.length || 0, error: mollieSync.error || "" },
     plan: dry && !verify ? wanted : undefined
   };
 }

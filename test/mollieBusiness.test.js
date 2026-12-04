@@ -113,7 +113,7 @@ test("accountStatus reads the account and balance and checks the IBAN in the env
     return { ok: true, status: 200, json: async () => body };
   };
   const ok = await createMollieBusiness({ env: { MOLLIE_BUSINESS_TOKEN: "access_t", MOLLIE_BUSINESS_IBAN: "NL95 MLLE 1234 5678 90" }, fetchImpl }).accountStatus();
-  assert.deepEqual(ok, { iban: "NL95MLLE1234567890", name: "Payout by Kickz Caviar", status: "active", balance: 5000, ibanMatches: true });
+  assert.deepEqual(ok, { id: "ba_1", iban: "NL95MLLE1234567890", name: "Payout by Kickz Caviar", status: "active", balance: 5000, ibanMatches: true });
   const off = await createMollieBusiness({ env: { MOLLIE_BUSINESS_TOKEN: "access_t", MOLLIE_BUSINESS_IBAN: "NL21INGB0109644271" }, fetchImpl }).accountStatus();
   assert.equal(off.ibanMatches, false);
 });
