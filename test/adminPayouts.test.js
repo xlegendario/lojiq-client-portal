@@ -114,3 +114,33 @@ test("payouts: Ticket Number is the reference, and a pair relinked to a newer or
   assert.equal((await loadPayouts(airtable, { search: "ORD-034826" })).count, 2);
   assert.equal((await loadPayouts(airtable, { shipping: "shipped_or_delivered" })).count, 2);
 });
+
+test("payouts: a pair sent to our warehouse first is due 2 + term working days after our scan, never later than the buyer's delivery", async () => {
+  const orders = ["ORD-008001", "ORD-008002", "ORD-008003"].map((id, i) => ({ id: `recORDER00000008${i}`, fields: { "Order ID": id } }));
+  const { airtable } = fakeBase({
+    "Sellers Database": sellers,
+    "Unfulfilled Orders Log": orders,
+    "Inventory Units": orders.map((o, i) => unit(`recUNIT000000008${i}`, { "Unfulfilled Orders Log": [o.id] }))
+  });
+  const deliveriesFor = async () => new Map([
+    ["ORD-008002", { delivered_at: "2026-12-04T10:00:00Z", source: "aftership" }],
+    ["ORD-008003", { delivered_at: "2026-12-02T10:00:00Z", source: "aftership" }]
+  ]);
+  const arrivalsFor = async () => new Map([
+    ["ORD-008001", { received_at: "2026-12-01T10:00:00Z" }],
+    ["ORD-008002", { received_at: "2026-12-01T10:00:00Z" }]
+  ]);
+
+  const out = await loadPayouts(airtable, {}, { deliveriesFor, arrivalsFor, workingDays: 7 });
+  const by = Object.fromEntries(out.groups[0].rows.map((r) => [r.reference_id, r]));
+  // Scanned Tue 01-12, not delivered yet: 9 working days later.
+  assert.equal(by["ORD-008001"].due, "2026-12-14");
+  assert.equal(by["ORD-008001"].due_rule, "warehouse");
+  assert.equal(by["ORD-008001"].received, "2026-12-01");
+  // Buyer had it Fri 04-12 (due 15-12): the scan comes first.
+  assert.equal(by["ORD-008002"].due, "2026-12-14");
+  assert.equal(by["ORD-008002"].delivered, "2026-12-04");
+  // No scan: the normal rule.
+  assert.equal(by["ORD-008003"].due, "2026-12-11");
+  assert.equal(by["ORD-008003"].due_rule, undefined);
+});

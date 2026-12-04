@@ -186,6 +186,31 @@ export function createDeliveryLookup({ db }) {
 }
 
 /*
+ * Warehouse arrivals (04-12-2026). A consignor whose marketplace label we
+ * cannot use (Woovin outside DPD) ships the pair to us first and we send it
+ * on. To him, "delivered" is when we have it, so his pair is due from our
+ * scan plus INBOUND_HANDLING_DAYS working days of handling, then the normal
+ * term - and never later than the buyer's delivery would make it.
+ * Written by the KC portal's label-after-arrival (Supabase inbound_arrivals).
+ *
+ * Returns Map reference -> { received_at }.
+ */
+export const INBOUND_HANDLING_DAYS = 2;
+
+export function createArrivalLookup({ db }) {
+  return async function arrivalsFor(references) {
+    const out = new Map();
+    const refs = [...new Set(references.map(text).filter((ref) => /^(ORD|MWTB)-d+$/i.test(ref)))];
+    for (let i = 0; i < refs.length; i += 150) {
+      const list = refs.slice(i, i + 150).map((ref) => `"${ref}"`).join(",");
+      const rows = await db.get(`inbound_arrivals?select=reference,received_at&reference=in.(${encodeURIComponent(list)})`);
+      for (const row of rows || []) out.set(row.reference, { received_at: row.received_at });
+    }
+    return out;
+  };
+}
+
+/*
  * Write a delivery by hand (the admin's Mark Delivered): today, unless the
  * engine already wrote the real one.
  */

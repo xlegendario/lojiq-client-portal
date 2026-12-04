@@ -17,7 +17,7 @@
 // day of its reference (Ticket Number, else the linked order / WTB / deal) and
 // the day it is due; units without a delivery yet have neither.
 
-import { addWorkingDays, amsterdamDay, termFor } from "./payoutDue.js";
+import { INBOUND_HANDLING_DAYS, addWorkingDays, amsterdamDay, termFor } from "./payoutDue.js";
 import { buildPain001, ibanFrom, validIban } from "./sepaExport.js";
 
 const text = (value) => (value === null || value === undefined ? "" : String(value).trim());
@@ -217,7 +217,7 @@ async function loadTicketOrders(airtable, orderIds) {
  * the pair is scanned back in, so paying it asks for a second confirmation
  * (payAnyway) - but it can be paid: the seller may be owed regardless.
  */
-export async function loadPayouts(airtable, { shipping = "all", type = "", search = "" } = {}, { openReturns = null, deliveriesFor = null, workingDays = 7, terms = null } = {}) {
+export async function loadPayouts(airtable, { shipping = "all", type = "", search = "" } = {}, { openReturns = null, deliveriesFor = null, arrivalsFor = null, workingDays = 7, terms = null } = {}) {
   // The term history when there is one, else one number for every delivery.
   const history = Array.isArray(terms) && terms.length ? terms : [{ effective_from: "1970-01-01", working_days: workingDays }];
 
@@ -253,6 +253,13 @@ export async function loadPayouts(airtable, { shipping = "all", type = "", searc
       })
     : new Map();
 
+  const arrivals = arrivalsFor
+    ? await arrivalsFor(allRows.flatMap((row) => [row.reference_id, row.linked_id])).catch((err) => {
+        console.error("[payouts] warehouse arrivals not read:", err.message);
+        return new Map();
+      })
+    : new Map();
+
   for (const row of allRows) {
     // The ticket's own delivery; the linked sale's when the ticket has none.
     const found = deliveries.get(row.reference_id) || deliveries.get(row.linked_id) || null;
@@ -260,6 +267,20 @@ export async function loadPayouts(airtable, { shipping = "all", type = "", searc
     row.delivered_source = found ? found.source : "";
     row.term_days = row.delivered ? termFor(row.delivered, history, workingDays) : null;
     row.due = row.delivered ? addWorkingDays(row.delivered, row.term_days) : "";
+
+    // Sent to our warehouse first: due from our scan + handling + term, or
+    // from the buyer's delivery when that comes first.
+    const arrived = arrivals.get(row.reference_id) || arrivals.get(row.linked_id) || null;
+    row.received = arrived ? amsterdamDay(arrived.received_at) : "";
+    if (row.received) {
+      const term = termFor(row.received, history, workingDays);
+      const byScan = addWorkingDays(row.received, term + INBOUND_HANDLING_DAYS);
+      if (!row.due || byScan < row.due) {
+        row.due = byScan;
+        row.term_days = term;
+        row.due_rule = "warehouse";
+      }
+    }
   }
 
   const rows = allRows.filter((row) => {

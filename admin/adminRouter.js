@@ -74,7 +74,7 @@ import { createSelfBilling, mountSelfBilling } from "./adminSelfBilling.js";
 import { createPrivateStorage, createSelfBillingDocuments, mountSelfBillingDocuments } from "./selfBillingDocuments.js";
 import { BUCKET as AGREEMENT_BUCKET, createSellerAgreements, mountSellerAgreements } from "./sellerAgreement.js";
 import { createSupabaseRest } from "./externalSalesSync.js";
-import { PayoutTermError, amsterdamDay, createDeliveryLookup, createPayoutTerms, payoutWorkingDays, recordManualDelivery } from "./payoutDue.js";
+import { PayoutTermError, amsterdamDay, createArrivalLookup, createDeliveryLookup, createPayoutTerms, payoutWorkingDays, recordManualDelivery } from "./payoutDue.js";
 import { createRompslomp } from "./externalSalesInvoicing.js";
 import { createPurchaseExpense } from "./purchaseExpense.js";
 import { mountAsiaDeal } from "./asiaDeal.js";
@@ -1342,6 +1342,7 @@ export function createAdminPortal({ usersJson, sessionSecret, airtableToken, air
   // Delivery dates for Seller Payouts (admin/payoutDue.js).
   const deliveriesDb = createSupabaseRest({ supabaseUrl, serviceKey, fetchImpl });
   const deliveriesFor = deliveriesDb.configured ? createDeliveryLookup({ db: deliveriesDb }) : null;
+  const arrivalsFor = deliveriesDb.configured ? createArrivalLookup({ db: deliveriesDb }) : null;
   const payoutTerms = deliveriesDb.configured ? createPayoutTerms({ db: deliveriesDb, fallback: payoutWorkingDays() }) : null;
 
   const deps = {
@@ -1760,7 +1761,7 @@ export function createAdminPortal({ usersJson, sessionSecret, airtableToken, air
           console.error("[payouts] payout terms not read:", err.message);
           return null;
         }) : null;
-        return loadPayouts(airtable, filters, { openReturns: returns.openByUnit, deliveriesFor, workingDays: payoutWorkingDays(), terms });
+        return loadPayouts(airtable, filters, { openReturns: returns.openByUnit, deliveriesFor, arrivalsFor, workingDays: payoutWorkingDays(), terms });
       });
 
       if (filters.shipping === "all" && !filters.type && !filters.search) lastMoneyCounts["money/payouts"] = data.count;

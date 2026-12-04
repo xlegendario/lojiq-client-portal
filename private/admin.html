@@ -2068,6 +2068,14 @@
 
   $("termCancel").addEventListener("click", () => $("termDialog").close());
 
+  // Sent to our warehouse first (04-12-2026): the scan day, and due from it.
+  const deliveredCell = (row) => {
+    if (row.due_rule === "warehouse") {
+      return `<span title="In at our warehouse; due ${INBOUND_HANDLING} + term working days after the scan${row.delivered ? `, buyer got it ${esc(dayLabel(row.delivered))}` : ""}">${esc(dayLabel(row.received))} <span class="dash">· in</span></span>`;
+    }
+    return row.delivered ? `<span title="${esc(DELIVERY_SOURCES[row.delivered_source] || "")}">${esc(dayLabel(row.delivered))}</span>` : '<span class="dash">—</span>';
+  };
+  const INBOUND_HANDLING = 2;
   const DELIVERY_SOURCES = {
     aftership: "Delivery date from AfterShip",
     external_sales: "Delivery date of the External Sales deal",
@@ -2099,7 +2107,7 @@
       return `<tr data-unit="${esc(row.id)}">
         <td class="check"><input type="checkbox" data-pick-key="${esc(key)}" data-money="payouts"${m.picked.has(key) ? " checked" : ""} aria-label="Select ${esc(row.item)}"></td>
         <td class="date">${due}</td>
-        <td class="date">${row.delivered ? `<span title="${esc(DELIVERY_SOURCES[row.delivered_source] || "")}">${esc(dayLabel(row.delivered))}</span>` : '<span class="dash">—</span>'}</td>
+        <td class="date">${deliveredCell(row)}</td>
         <td><div class="seller-cell"><strong>${esc(row.seller.name)}</strong><span class="meta">${esc([row.seller.id, row.seller.discord && `@${row.seller.discord.replace(/^@/, "")}`].filter(Boolean).join(" · "))}</span></div></td>
         <td class="id">${render("id", { value: row.item })}${row.return ? ` <a class="return-badge" href="/admin/returns?q=${encodeURIComponent(row.return.number)}" title="A return is running: paying it asks for a second confirmation">↩ ${esc(row.return.number)}</a>` : ""}</td>
         <td>${render("text", { value: row.product })}</td>
@@ -2169,7 +2177,7 @@
             <td class="status">${render("status", { value: row.shipping })}</td>
             ${track}
             <td class="date">${render("date", { value: row.date })}</td>
-            <td class="date">${row.delivered ? `<span title="${esc(DELIVERY_SOURCES[row.delivered_source] || "")}">${esc(dayLabel(row.delivered))}</span>` : '<span class="dash">—</span>'}</td>
+            <td class="date">${deliveredCell(row)}</td>
             <td class="date">${row.due ? `<span class="due-badge ${row.bucket || dueBucket(row)}">${esc(dayLabel(row.due))}</span>` : row.shipping === "Delivered" ? '<span class="due-badge overdue" title="Delivered, but no delivery date: before 01-11-2026 or marked delivered by hand">no date</span>' : '<span class="dash">—</span>'}</td>
           </tr>`;
         }
