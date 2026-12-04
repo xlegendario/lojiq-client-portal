@@ -2227,7 +2227,7 @@
 
   $("tableBody").addEventListener("click", (event) => {
     const row = event.target.closest("tr[data-log-seller]");
-    if (!row) return;
+    if (!row || event.target.closest("button")) return;
     const key = row.dataset.logSeller;
     if (paymentsLog.open.has(key)) paymentsLog.open.delete(key);
     else paymentsLog.open.add(key);
@@ -2252,10 +2252,12 @@
         // Name and Discord in their own columns; the arrow keeps every name in line.
         const name = (arrow) => `<span aria-hidden="true" style="display:inline-block;width:1.1em;color:var(--muted, #8a8a93)">${arrow}</span><strong>${esc(s.seller.name)}</strong>`;
         const discord = `<td class="id">${esc(s.seller.id || "—")}</td><td><span class="note">${s.seller.discord ? `@${esc(s.seller.discord)}` : "—"}</span></td>`;
+        // The ticket is what the partner searches for on Discord: one click copies it.
+        const ticketCell = (t) => t ? `<td><button class="act" type="button" data-copy="${esc(t)}" data-copy-label="Ticket" title="Copy ${esc(t)}">${esc(t)} ⧉</button></td>` : "<td>—</td>";
         const time = (u) => esc(new Date(u.at).toLocaleTimeString("nl-NL", { hour: "2-digit", minute: "2-digit", timeZone: "Europe/Amsterdam" }));
         const unitRow = (u, inner) => `<tr${inner ? ' class="log-unit"' : ""}>
         ${inner ? "<td></td><td></td><td></td>" : `<td>${name("")}</td>${discord}`}
-        <td>${esc(u.ticket || "—")}</td><td class="id">${esc(u.item)}</td><td>${esc(u.product)}</td>
+        ${ticketCell(u.ticket)}<td class="id">${esc(u.item)}</td><td>${esc(u.product)}</td>
         <td class="money">${esc(money.format(u.amount))}</td><td>${esc(u.how)}</td>
         <td><span class="note">${esc(u.by || "")} ${time(u)}</span></td></tr>`;
         if (s.units.length === 1) return unitRow(s.units[0], false);
@@ -2266,7 +2268,7 @@
         const how = [...new Set(s.units.map((u) => u.how))].join(", ");
         const head = `<tr data-log-seller="${esc(key)}" style="cursor:pointer" title="${open ? "Fold in" : "Show the units"}">
         <td>${name(open ? "▾" : "▸")}</td>${discord}
-        <td>${tickets.length === 1 ? esc(tickets[0]) : `${tickets.length} tickets`}</td>
+        ${tickets.length === 1 ? ticketCell(tickets[0]) : `<td>${tickets.length} tickets</td>`}
         <td colspan="2"><strong>${s.units.length} units</strong></td>
         <td class="money"><strong>${esc(money.format(s.total))}</strong></td><td>${esc(how)}</td>
         <td><span class="note">${esc(s.units[0].by || "")} ${time(s.units[0])}</span></td></tr>`;
