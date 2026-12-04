@@ -2208,7 +2208,7 @@
     $("crumb").textContent = "Finance";
     $("viewTitle").textContent = "Seller Payouts";
     document.title = "Payments Log · Seller Payouts · Lojiq Admin";
-    $("tableHead").innerHTML = `<tr><th>Seller</th><th>Discord</th><th>Ticket</th><th class="id">Item ID</th><th>Product</th><th class="money">Paid</th><th>How</th><th>Paid by</th></tr>`;
+    $("tableHead").innerHTML = `<tr><th>Seller</th><th class="id">Seller ID</th><th>Discord</th><th>Ticket</th><th class="id">Item ID</th><th>Product</th><th class="money">Paid</th><th>How</th><th>Paid by</th></tr>`;
     if (fresh || !paymentsLog.data || Date.now() - paymentsLog.at > LIST_TTL) {
       $("tableBody").innerHTML = "";
       $("paymentSummary").innerHTML = "";
@@ -2247,14 +2247,14 @@
     $("paymentSummary").innerHTML = `<span>Paid since <strong>${esc(paymentsLog.data?.since || "")}</strong></span>`;
     const dayLabel = (day) => new Date(`${day}T12:00:00`).toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" });
     $("tableBody").innerHTML = days.map((d) =>
-      `<tr class="group-row"><td colspan="8"><div class="group-head"><strong>${esc(dayLabel(d.day))}</strong> · ${d.sellers.length} ${d.sellers.length === 1 ? "seller" : "sellers"} · ${d.count} ${d.count === 1 ? "unit" : "units"} · ${esc(money.format(d.total))}</div></td></tr>` +
+      `<tr class="group-row"><td colspan="9"><div class="group-head"><strong>${esc(dayLabel(d.day))}</strong> · ${d.sellers.length} ${d.sellers.length === 1 ? "seller" : "sellers"} · ${d.count} ${d.count === 1 ? "unit" : "units"} · ${esc(money.format(d.total))}</div></td></tr>` +
       d.sellers.map((s) => {
         // Name and Discord in their own columns; the arrow keeps every name in line.
         const name = (arrow) => `<span aria-hidden="true" style="display:inline-block;width:1.1em;color:var(--muted, #8a8a93)">${arrow}</span><strong>${esc(s.seller.name)}</strong>`;
-        const discord = `<td><span class="note">${s.seller.discord ? `@${esc(s.seller.discord)}` : "—"}</span></td>`;
+        const discord = `<td class="id">${esc(s.seller.id || "—")}</td><td><span class="note">${s.seller.discord ? `@${esc(s.seller.discord)}` : "—"}</span></td>`;
         const time = (u) => esc(new Date(u.at).toLocaleTimeString("nl-NL", { hour: "2-digit", minute: "2-digit", timeZone: "Europe/Amsterdam" }));
         const unitRow = (u, inner) => `<tr${inner ? ' class="log-unit"' : ""}>
-        ${inner ? "<td></td><td></td>" : `<td>${name("")}</td>${discord}`}
+        ${inner ? "<td></td><td></td><td></td>" : `<td>${name("")}</td>${discord}`}
         <td>${esc(u.ticket || "—")}</td><td class="id">${esc(u.item)}</td><td>${esc(u.product)}</td>
         <td class="money">${esc(money.format(u.amount))}</td><td>${esc(u.how)}</td>
         <td><span class="note">${esc(u.by || "")} ${time(u)}</span></td></tr>`;
