@@ -7,8 +7,6 @@
 // Read from the admin action log (admin_audit_log): every way a unit goes to
 // Paid writes one entry per unit (Mark paid, the ING file, Mollie, PayPal).
 // The units themselves come from Airtable, for the ticket, seller and amount.
-// The two ticks per unit, ticket closed and review asked, are kept in
-// Supabase payout_followups.
 
 import { loadPayoutRows } from "./adminPayouts.js";
 
@@ -34,10 +32,10 @@ export function paidHow(action, note = "") {
 
 /**
  * entries: audit rows (created_at, actor_name, action, record_id); rows:
- * Map unit id → payout row; ticks: Map unit id → payout_followups row.
+ * Map unit id → payout row.
  * Returns days, newest first, each with its sellers and their units.
  */
-export function buildPaymentsLog({ entries, rows, ticks = new Map() }) {
+export function buildPaymentsLog({ entries, rows }) {
   // The last time a unit went to Paid counts (paid, unpaid, paid again).
   const last = new Map();
   for (const e of entries) {
@@ -57,7 +55,6 @@ export function buildPaymentsLog({ entries, rows, ticks = new Map() }) {
     const key = row.seller_record_id || row.seller.name;
     if (!sellers.has(key)) sellers.set(key, { seller: row.seller, units: [], total: 0 });
     const s = sellers.get(key);
-    const tick = ticks.get(id) || {};
     s.units.push({
       id,
       item: row.item,
@@ -68,9 +65,7 @@ export function buildPaymentsLog({ entries, rows, ticks = new Map() }) {
       how: paidHow(e.action, row.payment_note),
       note: row.payment_note,
       at: text(e.created_at),
-      by: text(e.actor_name),
-      ticket_closed: Boolean(tick.ticket_closed_at),
-      review_asked: Boolean(tick.review_asked_at)
+      by: text(e.actor_name)
     });
     s.total = Math.round((s.total + row.amount) * 100) / 100;
   }
@@ -86,8 +81,7 @@ export function buildPaymentsLog({ entries, rows, ticks = new Map() }) {
         day,
         sellers: list,
         count: units.length,
-        total: Math.round(units.reduce((sum, u) => sum + u.amount, 0) * 100) / 100,
-        open: units.filter((u) => !u.ticket_closed || !u.review_asked).length
+        total: Math.round(units.reduce((sum, u) => sum + u.amount, 0) * 100) / 100
       };
     });
 }
@@ -112,24 +106,7 @@ export function createPaymentsLog({ airtable, db }) {
       for (let i = 0; i < ids.length; i += 500) {
         for (const row of await loadPayoutRows(airtable, ids.slice(i, i + 500), { skipMissing: true })) rows.set(row.id, row);
       }
-      const ticks = new Map();
-      for (let i = 0; i < ids.length; i += 150) {
-        const part = ids.slice(i, i + 150).map((id) => `"${id}"`).join(",");
-        for (const t of await db.get(`payout_followups?select=*&unit_id=in.(${part})`)) ticks.set(t.unit_id, t);
-      }
-      return { days: buildPaymentsLog({ entries, rows, ticks }), since: since.slice(0, 10) };
-    },
-
-    /** One tick: ticket closed or review asked, on or off, for these units. */
-    async tick({ ids, what, on = true, by = "" }) {
-      const clean = [...new Set((Array.isArray(ids) ? ids : []).map(text).filter((id) => /^rec[A-Za-z0-9]{14}$/.test(id)))];
-      if (!clean.length) throw Object.assign(new Error("No units."), { status: 400 });
-      const column = what === "ticket" ? "ticket_closed" : what === "review" ? "review_asked" : "";
-      if (!column) throw Object.assign(new Error("Tick ticket or review."), { status: 400 });
-      const now = new Date().toISOString();
-      const rows = clean.map((unit_id) => ({ unit_id, [`${column}_at`]: on ? now : null, [`${column}_by`]: on ? text(by) || null : null, updated_at: now }));
-      await db.insert("payout_followups?on_conflict=unit_id", rows, "resolution=merge-duplicates,return=minimal");
-      return { count: clean.length };
+      return { days: buildPaymentsLog({ entries, rows }), since: since.slice(0, 10) };
     }
   };
 }

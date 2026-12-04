@@ -1772,7 +1772,7 @@ export function createAdminPortal({ usersJson, sessionSecret, airtableToken, air
     }
   });
 
-  // Payments Log: what was paid per day, with ticket closed / review asked (admin/paymentsLog.js).
+  // Payments Log: what was paid per day, per seller (admin/paymentsLog.js).
   const paymentsLog = createPaymentsLog({ airtable, db: createSupabaseRest({ supabaseUrl, serviceKey, fetchImpl }) });
   router.get("/api/admin/payouts/log", async (req, res) => {
     try {
@@ -1780,16 +1780,6 @@ export function createAdminPortal({ usersJson, sessionSecret, airtableToken, air
     } catch (err) {
       console.error("[admin] payments log failed:", err.message);
       res.status(502).json({ error: "The Payments Log could not be read." });
-    }
-  });
-  router.post("/api/admin/payouts/log/tick", async (req, res) => {
-    try {
-      const result = await paymentsLog.tick({ ids: req.body?.ids, what: text(req.body?.what), on: req.body?.on !== false, by: req.admin?.name || req.admin?.email });
-      res.json({ ok: true, ...result });
-    } catch (err) {
-      if (err.status) return res.status(err.status).json({ error: err.message });
-      console.error("[admin] payments log tick failed:", err.message);
-      res.status(502).json({ error: "The tick was not saved." });
     }
   });
 

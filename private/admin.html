@@ -781,7 +781,7 @@
           <div class="layout-tabs" id="payoutLayout" role="tablist" hidden>
             <button type="button" role="tab" data-layout="schedule">Payment Schedule</button>
             <button type="button" role="tab" data-layout="seller">Per seller</button>
-            <button type="button" role="tab" data-layout="log" title="What was paid per day: close the tickets and ask for reviews">Payments Log</button>
+            <button type="button" role="tab" data-layout="log" title="What was paid per day, per seller">Payments Log</button>
           </div>
           <select class="select" id="shippingFilter" aria-label="Shipping Status" hidden>
             <option value="all">Every shipping status</option>
@@ -2200,14 +2200,14 @@
   /*
    * Payments Log (04-12-2026): what was paid per day, seller by seller, for
    * closing the tickets on Discord and asking for a review. Read from the
-   * admin action log; the two ticks are kept per unit.
+   * admin action log. Just the list: no ticks (Dario: too much work).
    */
-  const paymentsLog = { data: null, at: 0, onlyOpen: false };
+  const paymentsLog = { data: null, at: 0 };
   async function loadPaymentsLog(ticket, fresh = false) {
     $("crumb").textContent = "Finance";
     $("viewTitle").textContent = "Seller Payouts";
     document.title = "Payments Log · Seller Payouts · Lojiq Admin";
-    $("tableHead").innerHTML = `<tr><th class="check" title="Ticket closed on Discord">Ticket closed</th><th class="check" title="Review asked">Review asked</th><th>Seller</th><th>Ticket</th><th class="id">Item ID</th><th>Product</th><th class="money">Paid</th><th>How</th><th>Paid by</th></tr>`;
+    $("tableHead").innerHTML = `<tr><th>Seller</th><th>Ticket</th><th class="id">Item ID</th><th>Product</th><th class="money">Paid</th><th>How</th><th>Paid by</th></tr>`;
     if (fresh || !paymentsLog.data || Date.now() - paymentsLog.at > LIST_TTL) {
       $("tableBody").innerHTML = "";
       $("paymentSummary").innerHTML = "";
@@ -2230,27 +2230,20 @@
       ...d,
       sellers: d.sellers.map((s) => ({
         ...s,
-        units: s.units.filter((u) => (!paymentsLog.onlyOpen || !u.ticket_closed || !u.review_asked) &&
-          (!needle || [s.seller.name, s.seller.discord, s.seller.id, u.item, u.ticket, u.reference, u.product].join(" ").toLowerCase().includes(needle)))
+        units: s.units.filter((u) => !needle || [s.seller.name, s.seller.discord, s.seller.id, u.item, u.ticket, u.reference, u.product].join(" ").toLowerCase().includes(needle))
       })).filter((s) => s.units.length)
     })).filter((d) => d.sellers.length);
-    const open = (paymentsLog.data?.days || []).reduce((n, d) => n + d.open, 0);
     $("paymentSummary").hidden = false;
-    $("paymentSummary").innerHTML = `<span>Paid since <strong>${esc(paymentsLog.data?.since || "")}</strong></span><span><strong>${open}</strong> still to close or ask a review for</span>
-      <label style="display:inline-flex;gap:6px;align-items:center;cursor:pointer"><input type="checkbox" id="logOnlyOpen" ${paymentsLog.onlyOpen ? "checked" : ""}> Only what is still open</label>`;
+    $("paymentSummary").innerHTML = `<span>Paid since <strong>${esc(paymentsLog.data?.since || "")}</strong></span>`;
     const dayLabel = (day) => new Date(`${day}T12:00:00`).toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" });
-    const tick = (u, what, on) => `<td class="check"><input type="checkbox" data-log-tick="${what}" data-log-ids="${esc(u.id)}" ${on ? "checked" : ""} aria-label="${what === "ticket" ? "Ticket closed" : "Review asked"}"></td>`;
     $("tableBody").innerHTML = days.map((d) =>
-      `<tr class="group-row"><td colspan="9"><div class="group-head"><strong>${esc(dayLabel(d.day))}</strong> · ${d.count} ${d.count === 1 ? "unit" : "units"} · ${esc(money.format(d.total))}${d.open ? ` · <strong>${d.open}</strong> open` : " · all done"}</div></td></tr>` +
+      `<tr class="group-row"><td colspan="7"><div class="group-head"><strong>${esc(dayLabel(d.day))}</strong> · ${d.sellers.length} ${d.sellers.length === 1 ? "seller" : "sellers"} · ${d.count} ${d.count === 1 ? "unit" : "units"} · ${esc(money.format(d.total))}</div></td></tr>` +
       d.sellers.map((s) => {
-        // A seller with several units: one row on top that ticks them all.
-        const all = (what, key) => `<td class="check"><input type="checkbox" data-log-tick="${what}" data-log-ids="${esc(s.units.map((u) => u.id).join(","))}" ${s.units.every((u) => u[key]) ? "checked" : ""} aria-label="All of ${esc(s.seller.name)}"></td>`;
         const who = `<strong>${esc(s.seller.name)}</strong>${s.seller.discord ? ` <span class="note">@${esc(s.seller.discord)}</span>` : ""}`;
         const head = s.units.length > 1
-          ? `<tr style="background:var(--strip)">${all("ticket", "ticket_closed")}${all("review", "review_asked")}<td colspan="7">${who} <span class="note">· ${s.units.length} units · ${esc(money.format(s.total))} · tick here for all of them</span></td></tr>`
+          ? `<tr style="background:var(--strip)"><td colspan="7">${who} <span class="note">· ${s.units.length} units · ${esc(money.format(s.total))}</span></td></tr>`
           : "";
         return head + s.units.map((u) => `<tr>
-        ${tick(u, "ticket", u.ticket_closed)}${tick(u, "review", u.review_asked)}
         <td>${who}</td>
         <td>${esc(u.ticket || "—")}</td><td class="id">${esc(u.item)}</td><td>${esc(u.product)}</td>
         <td class="money">${esc(money.format(u.amount))}</td><td>${esc(u.how)}</td>
@@ -2258,34 +2251,8 @@
       }).join("")
     ).join("");
     $("rowCount").textContent = "";
-    setState(days.length ? "" : paymentsLog.onlyOpen ? "Everything is closed and asked for. 🎉" : "Nothing paid in the last 14 days.");
+    setState(days.length ? "" : "Nothing paid in the last 14 days.");
   }
-
-  $("paymentSummary").addEventListener("change", (event) => {
-    if (event.target.id !== "logOnlyOpen") return;
-    paymentsLog.onlyOpen = event.target.checked;
-    drawPaymentsLog();
-  });
-
-  $("tableBody").addEventListener("change", async (event) => {
-    const box = event.target.closest("input[data-log-tick]");
-    if (!box) return;
-    const what = box.dataset.logTick;
-    const ids = box.dataset.logIds.split(",");
-    box.disabled = true;
-    try {
-      await api("/api/admin/payouts/log/tick", { method: "POST", body: JSON.stringify({ ids, what, on: box.checked }) });
-      for (const d of paymentsLog.data?.days || []) {
-        for (const s of d.sellers) for (const u of s.units) if (ids.includes(u.id)) u[what === "ticket" ? "ticket_closed" : "review_asked"] = box.checked;
-        d.open = d.sellers.flatMap((s) => s.units).filter((u) => !u.ticket_closed || !u.review_asked).length;
-      }
-      drawPaymentsLog();
-    } catch (err) {
-      box.checked = !box.checked;
-      box.disabled = false;
-      toast(err.message);
-    }
-  });
 
   $("tableBody").addEventListener("change", (event) => {
     const groupBox = event.target.closest("input[data-group-key]");
