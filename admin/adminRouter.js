@@ -56,6 +56,7 @@ import { createForwardingStore, mountForwarding } from "./adminForwarding.js";
 import { createBolPagesStore, mountBolPages } from "./adminBolPages.js";
 import { createExternalSalesStore, mountExternalSales } from "./adminExternalSales.js";
 import { createMolliePayoutsStore, mountMolliePayouts } from "./adminMolliePayouts.js";
+import { createPaymentsLog } from "./paymentsLog.js";
 import { createCollectiveInvoicesStore, mountCollectiveInvoices } from "./adminCollectiveInvoices.js";
 import { createLabelInvoicesStore, createSendcloud, mountLabelInvoices } from "./adminLabelInvoices.js";
 import { createPayoutFiles, createWoovinPayouts, mountWoovinPayouts } from "./woovinPayouts.js";
@@ -1771,6 +1772,27 @@ export function createAdminPortal({ usersJson, sessionSecret, airtableToken, air
     }
   });
 
+  // Payments Log: what was paid per day, with ticket closed / review asked (admin/paymentsLog.js).
+  const paymentsLog = createPaymentsLog({ airtable, db: createSupabaseRest({ supabaseUrl, serviceKey, fetchImpl }) });
+  router.get("/api/admin/payouts/log", async (req, res) => {
+    try {
+      res.json(await paymentsLog.load({ days: req.query.days }));
+    } catch (err) {
+      console.error("[admin] payments log failed:", err.message);
+      res.status(502).json({ error: "The Payments Log could not be read." });
+    }
+  });
+  router.post("/api/admin/payouts/log/tick", async (req, res) => {
+    try {
+      const result = await paymentsLog.tick({ ids: req.body?.ids, what: text(req.body?.what), on: req.body?.on !== false, by: req.admin?.name || req.admin?.email });
+      res.json({ ok: true, ...result });
+    } catch (err) {
+      if (err.status) return res.status(err.status).json({ error: err.message });
+      console.error("[admin] payments log tick failed:", err.message);
+      res.status(502).json({ error: "The tick was not saved." });
+    }
+  });
+
   // The payout term: working days after delivery, from a delivery day on.
   router.post("/api/admin/payouts/terms", async (req, res) => {
     if (!payoutTerms) return res.status(503).json({ error: "Payout terms need SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY on this service." });
@@ -1810,7 +1832,7 @@ export function createAdminPortal({ usersJson, sessionSecret, airtableToken, air
           source: "units",
           recordId: unit.id,
           label: unit.item,
-          details: { seller: result.seller, units: result.count, total: result.total }
+          details: { seller: result.seller, units: result.count, total: result.total, note: text(req.body?.note) || null }
         });
       }
 

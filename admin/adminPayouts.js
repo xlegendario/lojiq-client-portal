@@ -33,7 +33,7 @@ export const PAYOUT_FIELDS = [
   "Seller ID", "Seller Name", "Seller Company Name", "Seller ID (Lookup)",
   "Unfulfilled Orders Log", "Shopify Order Number", "Store Name", "Shipping Status", "Tracking URL (from Unfulfilled Orders Log)",
   "Member WTBs", "Member WTB ID", "Shipping Status (MWTB)", "Tracking URL (MWTB)",
-  "External Deal ID", "Ticket Number"
+  "External Deal ID", "Ticket Number", "Payment Note"
 ];
 
 const TICKET_ORDER_FIELDS = ["Order ID", "Store Name", "Shopify Order Number", "Shipping Status", "Tracking URL"];
@@ -381,7 +381,8 @@ export async function saveSellerIban({ airtable, sellerRecordId, iban }) {
 }
 
 /** The payout rows of these units, as the list shows them, with the seller's IBAN. */
-export async function loadPayoutRows(airtable, ids, { openReturns = null } = {}) {
+// skipMissing: leave out units that no longer exist (the Payments Log) instead of stopping.
+export async function loadPayoutRows(airtable, ids, { openReturns = null, skipMissing = false } = {}) {
   const clean = [...new Set((Array.isArray(ids) ? ids : []).map(text).filter((id) => /^rec[A-Za-z0-9]{14}$/.test(id)))];
   if (!clean.length) throw new PayoutError("Select at least one unit.", 400);
   if (clean.length > 500) throw new PayoutError("Export at most 500 units at once.", 400);
@@ -391,7 +392,8 @@ export async function loadPayoutRows(airtable, ids, { openReturns = null } = {})
     for (const [id, fields] of await airtable.byIds(UNIT_TABLE, clean.slice(i, i + 50), PAYOUT_FIELDS)) found.set(id, fields);
   }
   const missing = clean.find((id) => !found.has(id));
-  if (missing) throw new PayoutError("One of the selected units no longer exists. Refresh the list.", 404);
+  if (missing && skipMissing) clean.splice(0, clean.length, ...clean.filter((id) => found.has(id)));
+  else if (missing) throw new PayoutError("One of the selected units no longer exists. Refresh the list.", 404);
 
   const records = clean.map((id) => ({ id, fields: found.get(id) }));
   const sellers = await loadSellers(airtable, records.map((r) => first(r.fields["Seller ID"])));
@@ -399,6 +401,7 @@ export async function loadPayoutRows(airtable, ids, { openReturns = null } = {})
   const rows = records.map((r) => {
     const row = unitRow(r, sellers, orderIds);
     row.status = text(r.fields["Payment Status"]);
+    row.payment_note = text(r.fields["Payment Note"]);
     row.iban = ibanFrom(row.seller.payout_info);
     return row;
   });

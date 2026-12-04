@@ -781,6 +781,7 @@
           <div class="layout-tabs" id="payoutLayout" role="tablist" hidden>
             <button type="button" role="tab" data-layout="schedule">Payment Schedule</button>
             <button type="button" role="tab" data-layout="seller">Per seller</button>
+            <button type="button" role="tab" data-layout="log" title="What was paid per day: close the tickets and ask for reviews">Payments Log</button>
           </div>
           <select class="select" id="shippingFilter" aria-label="Shipping Status" hidden>
             <option value="all">Every shipping status</option>
@@ -1064,7 +1065,7 @@
     state.until = /^\d{4}-\d{2}-\d{2}$/.test(params.get("until") || "") ? params.get("until") : "";
     state.due = ["now", "week", "later", "nodate", "undelivered"].includes(params.get("due")) ? params.get("due") : "all";
     state.payoutSort = params.get("sort") === "amount" ? "amount" : "due";
-    state.payoutLayout = params.get("layout") === "seller" ? "seller" : "schedule";
+    state.payoutLayout = ["seller", "log"].includes(params.get("layout")) ? params.get("layout") : "schedule";
     state.skuMode = params.get("sku_mode") === "exclude" ? "exclude" : "include";
 
     return params.get("open") || "";
@@ -1086,7 +1087,7 @@
       if (state.until) params.set("until", state.until);
       if (state.due !== "all") params.set("due", state.due);
       if (state.payoutSort !== "due") params.set("sort", state.payoutSort);
-      if (state.payoutLayout === "seller") params.set("layout", "seller");
+      if (state.payoutLayout !== "schedule") params.set("layout", state.payoutLayout);
     }
     if (state.buyer && state.section === "mwtb") params.set("buyer", state.buyer);
     if (state.q) params.set("q", state.q);
@@ -1949,6 +1950,7 @@
   async function loadMoney(kind, ticket, fresh) {
     const m = MONEY[kind];
     const isPayouts = kind === "payouts";
+    if (isPayouts && state.payoutLayout === "log") return loadPaymentsLog(ticket, fresh);
 
     $("crumb").textContent = "Finance";
     $("viewTitle").textContent = isPayouts ? "Seller Payouts" : "Open Payments";
@@ -2194,6 +2196,88 @@
       return head + rows;
     }).join("");
   }
+
+  /*
+   * Payments Log (04-12-2026): what was paid per day, seller by seller, for
+   * closing the tickets on Discord and asking for a review. Read from the
+   * admin action log; the two ticks are kept per unit.
+   */
+  const paymentsLog = { data: null, at: 0, onlyOpen: false };
+  async function loadPaymentsLog(ticket, fresh = false) {
+    $("crumb").textContent = "Finance";
+    $("viewTitle").textContent = "Seller Payouts";
+    document.title = "Payments Log · Seller Payouts · Lojiq Admin";
+    $("tableHead").innerHTML = `<tr><th class="check" title="Ticket closed on Discord">Ticket closed</th><th class="check" title="Review asked">Review asked</th><th>Seller</th><th>Ticket</th><th class="id">Item ID</th><th>Product</th><th class="money">Paid</th><th>How</th><th>Paid by</th></tr>`;
+    if (fresh || !paymentsLog.data || Date.now() - paymentsLog.at > LIST_TTL) {
+      $("tableBody").innerHTML = "";
+      $("paymentSummary").innerHTML = "";
+      setState("Loading…");
+      try {
+        paymentsLog.data = await api("/api/admin/payouts/log?days=14");
+        paymentsLog.at = Date.now();
+      } catch (err) {
+        if (ticket === state.request) setState(err.message, true);
+        return;
+      }
+    }
+    if (ticket !== state.request) return;
+    drawPaymentsLog();
+  }
+
+  function drawPaymentsLog() {
+    const needle = state.q.trim().toLowerCase();
+    const days = (paymentsLog.data?.days || []).map((d) => ({
+      ...d,
+      sellers: d.sellers.map((s) => ({
+        ...s,
+        units: s.units.filter((u) => (!paymentsLog.onlyOpen || !u.ticket_closed || !u.review_asked) &&
+          (!needle || [s.seller.name, s.seller.discord, s.seller.id, u.item, u.ticket, u.reference, u.product].join(" ").toLowerCase().includes(needle)))
+      })).filter((s) => s.units.length)
+    })).filter((d) => d.sellers.length);
+    const open = (paymentsLog.data?.days || []).reduce((n, d) => n + d.open, 0);
+    $("paymentSummary").hidden = false;
+    $("paymentSummary").innerHTML = `<span>Paid since <strong>${esc(paymentsLog.data?.since || "")}</strong></span><span><strong>${open}</strong> still to close or ask a review for</span>
+      <label style="display:inline-flex;gap:6px;align-items:center;cursor:pointer"><input type="checkbox" id="logOnlyOpen" ${paymentsLog.onlyOpen ? "checked" : ""}> Only what is still open</label>`;
+    const dayLabel = (day) => new Date(`${day}T12:00:00`).toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" });
+    const tick = (u, what, on) => `<td class="check"><input type="checkbox" data-log-tick="${what}" data-log-ids="${esc(u.id)}" ${on ? "checked" : ""} aria-label="${what === "ticket" ? "Ticket closed" : "Review asked"}"></td>`;
+    $("tableBody").innerHTML = days.map((d) =>
+      `<tr class="group-row"><td colspan="9"><div class="group-head"><strong>${esc(dayLabel(d.day))}</strong> · ${d.count} ${d.count === 1 ? "unit" : "units"} · ${esc(money.format(d.total))}${d.open ? ` · <strong>${d.open}</strong> open` : " · all done"}</div></td></tr>` +
+      d.sellers.map((s) => s.units.map((u, i) => `<tr>
+        ${tick(u, "ticket", u.ticket_closed)}${tick(u, "review", u.review_asked)}
+        <td>${i === 0 ? `<strong>${esc(s.seller.name)}</strong>${s.seller.discord ? `<br><span class="note">@${esc(s.seller.discord)}</span>` : ""}${s.units.length > 1 ? `<br><span class="note">${s.units.length} units · ${esc(money.format(s.total))}</span>` : ""}` : ""}</td>
+        <td>${esc(u.ticket || "—")}</td><td class="id">${esc(u.item)}</td><td>${esc(u.product)}</td>
+        <td class="money">${esc(money.format(u.amount))}</td><td>${esc(u.how)}</td>
+        <td><span class="note">${esc(u.by || "")} ${esc(new Date(u.at).toLocaleTimeString("nl-NL", { hour: "2-digit", minute: "2-digit", timeZone: "Europe/Amsterdam" }))}</span></td></tr>`).join("")).join("")
+    ).join("");
+    $("rowCount").textContent = "";
+    setState(days.length ? "" : paymentsLog.onlyOpen ? "Everything is closed and asked for. 🎉" : "Nothing paid in the last 14 days.");
+  }
+
+  $("paymentSummary").addEventListener("change", (event) => {
+    if (event.target.id !== "logOnlyOpen") return;
+    paymentsLog.onlyOpen = event.target.checked;
+    drawPaymentsLog();
+  });
+
+  $("tableBody").addEventListener("change", async (event) => {
+    const box = event.target.closest("input[data-log-tick]");
+    if (!box) return;
+    const what = box.dataset.logTick;
+    const ids = box.dataset.logIds.split(",");
+    box.disabled = true;
+    try {
+      await api("/api/admin/payouts/log/tick", { method: "POST", body: JSON.stringify({ ids, what, on: box.checked }) });
+      for (const d of paymentsLog.data?.days || []) {
+        for (const s of d.sellers) for (const u of s.units) if (ids.includes(u.id)) u[what === "ticket" ? "ticket_closed" : "review_asked"] = box.checked;
+        d.open = d.sellers.flatMap((s) => s.units).filter((u) => !u.ticket_closed || !u.review_asked).length;
+      }
+      drawPaymentsLog();
+    } catch (err) {
+      box.checked = !box.checked;
+      box.disabled = false;
+      toast(err.message);
+    }
+  });
 
   $("tableBody").addEventListener("change", (event) => {
     const groupBox = event.target.closest("input[data-group-key]");
