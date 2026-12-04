@@ -385,37 +385,8 @@ const cents = (n) => Math.round(Number(n) * 100);
  * Returns the file and, with markPaid, marks every unit in it Paid.
  */
 export async function exportPayouts({ payments, executionDate, markPaid = false, payAnyway = false, airtable, openReturns = null, today }) {
-  const list = Array.isArray(payments) ? payments : [];
-  if (!list.length) throw new PayoutError("Select at least one unit.", 400);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(text(executionDate)) || executionDate < today) throw new PayoutError("Pick a payment date from today on.", 400);
-
-  const ids = list.flatMap((p) => (Array.isArray(p.ids) ? p.ids : []));
-  if (new Set(ids).size !== ids.length) throw new PayoutError("A unit is in two payments.", 400);
-  const rows = new Map((await loadPayoutRows(airtable, ids, { openReturns })).map((row) => [row.id, row]));
-
-  for (const row of rows.values()) {
-    if (row.status !== "To Pay") throw new PayoutError(`${row.item} is not on To Pay anymore (${row.status || "empty"}). Refresh the list.`);
-    if (!row.iban) throw new PayoutError(`${row.item}: ${row.seller.name} has no valid IBAN in Payout Info.`, 400);
-    if (!(row.amount > 0)) throw new PayoutError(`${row.item} has no payout amount.`, 400);
-  }
-  const returning = [...rows.values()].filter((row) => row.return);
-  if (returning.length && !payAnyway) {
-    throw new PayoutError(`${returning.map((row) => `${row.item} (${row.return.number})`).join(", ")}: a return is still running. Tick "Pay anyway" to pay it regardless.`, 409);
-  }
-
-  const transfers = list.map((p) => {
-    const units = p.ids.map((id) => rows.get(text(id)));
-    const sum = Math.round(units.reduce((s, u) => s + cents(u.amount), 0)) / 100;
-    if (units.length === 1) {
-      const u = units[0];
-      return { units, note: "", endToEnd: u.item, amount: sum, name: u.seller.name, iban: u.iban, description: [u.reference_id, u.item].filter(Boolean).join(" ") };
-    }
-    const code = text(p.code).toUpperCase();
-    // The code Rompslomp's linking reads: 2-5 letters, the date, optional -n.
-    if (!/^[A-Z]{2,5}20\d{6}(-\d+)?$/.test(code)) throw new PayoutError(`Bulk payment to ${units[0].seller.name}: the code must be letters and a date, like MON20263011.`, 400);
-    if (new Set(units.map((u) => u.seller_record_id)).size > 1) throw new PayoutError("A bulk payment goes to one seller.", 400);
-    return { units, note: `${Number(sum.toFixed(2))} (${code})`, endToEnd: code, amount: sum, name: units[0].seller.name, iban: units[0].iban, description: code };
-  });
+  const { rows, transfers } = await planTransfers({ payments, payAnyway, airtable, openReturns });
 
   const stamp = new Date();
   const messageId = `KCP-${stamp.toISOString().replace(/\D/g, "").slice(0, 14)}`;
@@ -446,4 +417,92 @@ export async function exportPayouts({ payments, executionDate, markPaid = false,
     batch: messageId,
     marked
   };
+}
+
+/*
+ * The same payments from the Mollie Business Account (04-12-2026): one draft
+ * transfer per payment, each waiting for approval in the Mollie app, after
+ * which it goes out instantly. Mollie books every transfer on its own line, so
+ * there is no batch id: a single unit keeps its Payment Note (its description
+ * is its ticket and Item ID, as on ING), a bulk payment gets "total (code)" as
+ * with Mark paid. The Idempotency-Key stops a double click paying twice.
+ *
+ * Units are marked Paid once their draft exists; one that fails stays on To
+ * Pay and is reported, the others go on.
+ */
+export async function payPayoutsViaMollie({ payments, markPaid = true, payAnyway = false, airtable, openReturns = null, mollie }) {
+  const { rows, transfers } = await planTransfers({ payments, payAnyway, airtable, openReturns });
+  const stamp = new Date().toISOString().replace(/\D/g, "").slice(0, 14);
+
+  const done = [];
+  const failed = [];
+  let marked = 0;
+  for (const t of transfers) {
+    try {
+      const draft = await mollie.createDraftTransfer({
+        name: t.name,
+        iban: t.iban,
+        amount: t.amount,
+        description: t.description,
+        idempotencyKey: `KCP-${t.units.map((u) => u.id).sort().join("-")}-${cents(t.amount)}`.slice(0, 255)
+      });
+      done.push({ ...t, draft: draft.id, status: draft.status });
+      if (markPaid) {
+        for (const u of t.units) {
+          await airtable.update(UNIT_TABLE, u.id, { "Payment Status": "Paid", ...(t.note ? { "Payment Note": t.note } : {}) });
+          marked += 1;
+        }
+      }
+    } catch (err) {
+      failed.push({ ...t, error: err.message });
+    }
+  }
+
+  const sum = (list) => Math.round(list.reduce((s, t) => s + cents(t.amount), 0)) / 100;
+  return {
+    stamp,
+    count: done.length,
+    total: sum(done),
+    marked,
+    transfers: done.map((t) => ({ draft: t.draft, status: t.status, name: t.name, amount: t.amount, description: t.description })),
+    failed: failed.map((t) => ({ name: t.name, amount: t.amount, items: t.units.map((u) => u.item), error: t.error })),
+    units: done.flatMap((t) => t.units.map((u) => ({ id: u.id, item: u.item, seller: u.seller.id, draft: t.draft }))),
+    rows: rows.size
+  };
+}
+
+/** Checks the selection and turns it into transfers: [{ units, note, endToEnd, amount, name, iban, description }]. */
+async function planTransfers({ payments, payAnyway, airtable, openReturns }) {
+  const list = Array.isArray(payments) ? payments : [];
+  if (!list.length) throw new PayoutError("Select at least one unit.", 400);
+
+  const ids = list.flatMap((p) => (Array.isArray(p.ids) ? p.ids : []));
+  if (new Set(ids).size !== ids.length) throw new PayoutError("A unit is in two payments.", 400);
+  const rows = new Map((await loadPayoutRows(airtable, ids, { openReturns })).map((row) => [row.id, row]));
+
+  for (const row of rows.values()) {
+    if (row.status !== "To Pay") throw new PayoutError(`${row.item} is not on To Pay anymore (${row.status || "empty"}). Refresh the list.`);
+    if (!row.iban) throw new PayoutError(`${row.item}: ${row.seller.name} has no valid IBAN in Payout Info.`, 400);
+    if (!(row.amount > 0)) throw new PayoutError(`${row.item} has no payout amount.`, 400);
+  }
+  const returning = [...rows.values()].filter((row) => row.return);
+  if (returning.length && !payAnyway) {
+    throw new PayoutError(`${returning.map((row) => `${row.item} (${row.return.number})`).join(", ")}: a return is still running. Tick "Pay anyway" to pay it regardless.`, 409);
+  }
+
+  const transfers = list.map((p) => {
+    const units = p.ids.map((id) => rows.get(text(id)));
+    const sum = Math.round(units.reduce((s, u) => s + cents(u.amount), 0)) / 100;
+    if (units.length === 1) {
+      const u = units[0];
+      return { units, note: "", endToEnd: u.item, amount: sum, name: u.seller.name, iban: u.iban, description: [u.reference_id, u.item].filter(Boolean).join(" ") };
+    }
+    const code = text(p.code).toUpperCase();
+    // The code Rompslomp's linking reads: 2-5 letters, the date, optional -n.
+    if (!/^[A-Z]{2,5}20\d{6}(-\d+)?$/.test(code)) throw new PayoutError(`Bulk payment to ${units[0].seller.name}: the code must be letters and a date, like MON20263011.`, 400);
+    if (new Set(units.map((u) => u.seller_record_id)).size > 1) throw new PayoutError("A bulk payment goes to one seller.", 400);
+    return { units, note: `${Number(sum.toFixed(2))} (${code})`, endToEnd: code, amount: sum, name: units[0].seller.name, iban: units[0].iban, description: code };
+  });
+
+  return { rows, transfers };
 }

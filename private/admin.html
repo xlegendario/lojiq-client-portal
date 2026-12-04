@@ -2364,7 +2364,11 @@
     $("actionText").textContent = "A SEPA file for ING Zakelijk (import batch), paid from Payout by Kickz Caviar B.V. ING books it as one batch payment; marked Paid, the units get its batch id as Payment Note, so Rompslomp can book it over their purchases.";
 
     $("actionInputs").innerHTML =
-      `<label class="note" style="display:flex;gap:8px;align-items:center">Payment date <input class="input" type="date" id="sepaDate" value="${esc(preview.today)}" min="${esc(preview.today)}" style="width:auto"></label>` +
+      `<div class="note" style="display:flex;gap:14px;align-items:center;flex-wrap:wrap;margin-bottom:6px">Pay from
+        <label style="display:flex;gap:6px;align-items:center;cursor:pointer"><input type="radio" name="sepaSource" value="ing" checked> ING (SEPA file)</label>
+        <label style="display:flex;gap:6px;align-items:center;cursor:${preview.mollie ? "pointer" : "not-allowed"};opacity:${preview.mollie ? 1 : 0.5}" title="${preview.mollie ? "" : "Mollie is not set up on the server yet"}"><input type="radio" name="sepaSource" value="mollie" ${preview.mollie ? "" : "disabled"}> Mollie (instant, approve in the Mollie app)</label>
+      </div>` +
+      `<label class="note" id="sepaDateRow" style="display:flex;gap:8px;align-items:center">Payment date <input class="input" type="date" id="sepaDate" value="${esc(preview.today)}" min="${esc(preview.today)}" style="width:auto"></label>` +
       payable.map((g, i) => {
         const sum = sumOf(g.rows);
         const bulk = g.rows.length > 1
@@ -2383,7 +2387,17 @@
     $("actionDialog").showModal();
   }
 
+  const sepaSource = () => document.querySelector('input[name="sepaSource"]:checked')?.value || "ing";
   $("actionInputs").addEventListener("change", (event) => {
+    if (event.target.name === "sepaSource") {
+      const mollie = sepaSource() === "mollie";
+      $("sepaDateRow").style.display = mollie ? "none" : "";
+      $("actionConfirm").textContent = mollie ? "Send to Mollie" : "Download file";
+      $("actionText").textContent = mollie
+        ? "Each payment becomes a draft transfer from the Mollie Business Account. Approve them in the Mollie app and they go out instantly. A bulk payment gets its code as Payment Note; single units keep theirs."
+        : "A SEPA file for ING Zakelijk (import batch), paid from Payout by Kickz Caviar B.V. ING books it as one batch payment; marked Paid, the units get its batch id as Payment Note, so Rompslomp can book it over their purchases.";
+      return;
+    }
     const box = event.target.closest("input[data-sepa-bulk]");
     if (!box) return;
     const input = $(`sepaCode${box.dataset.sepaBulk}`);
@@ -2404,6 +2418,31 @@
 
     $("actionConfirm").disabled = true;
     $("actionError").textContent = "";
+    if (sepaSource() === "mollie") {
+      try {
+        const result = await api("/api/admin/payouts/mollie-pay", {
+          method: "POST",
+          body: JSON.stringify({ payments, mark_paid: markPaid, pay_anyway: Boolean($("sepaPayAnyway")?.checked) })
+        });
+        groups.forEach((g, i) => {
+          if (bulkCode(i)) rememberPrefix(g.rows[0], `0 (${bulkCode(i)})`);
+        });
+        // Only the units that reached Mollie leave the selection; a failed one stays ticked.
+        const failedItems = new Set((result.failed || []).flatMap((f) => f.items));
+        const m = MONEY.payouts;
+        for (const g of groups) for (const row of g.rows) if (!failedItems.has(row.item)) m.picked.delete(m.rowKey(row));
+
+        pending = null;
+        $("actionDialog").close();
+        toast(result.message);
+        if (markPaid) loadList({ fresh: true });
+        else { drawMoneyRows("payouts"); drawSelection("payouts"); }
+      } catch (err) {
+        $("actionError").textContent = err.message;
+        $("actionConfirm").disabled = false;
+      }
+      return;
+    }
     try {
       const result = await api("/api/admin/payouts/sepa-export", {
         method: "POST",

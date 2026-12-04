@@ -50,7 +50,8 @@ import {
   runAction
 } from "./adminActions.js";
 import { PaymentError, followRompslompPayments, loadOpenPayments, markPaidByBankTransfer } from "./adminPayments.js";
-import { PayoutError, SHIPPING_FILTERS, exportPayouts, loadPayoutRows, loadPayouts, markUnitsPaid } from "./adminPayouts.js";
+import { PayoutError, SHIPPING_FILTERS, exportPayouts, loadPayoutRows, loadPayouts, markUnitsPaid, payPayoutsViaMollie } from "./adminPayouts.js";
+import { MollieBusinessError, createMollieBusiness, mollieBusinessConfigured } from "./mollieBusiness.js";
 import { createForwardingStore, mountForwarding } from "./adminForwarding.js";
 import { createBolPagesStore, mountBolPages } from "./adminBolPages.js";
 import { createExternalSalesStore, mountExternalSales } from "./adminExternalSales.js";
@@ -1824,6 +1825,7 @@ export function createAdminPortal({ usersJson, sessionSecret, airtableToken, air
       res.json({
         ok: true,
         today: amsterdamDay(new Date()),
+        mollie: mollieBusinessConfigured(),
         rows: rows.map((row) => ({
           id: row.id, item: row.item, amount: row.amount, status: row.status, reference_id: row.reference_id,
           seller_key: row.seller_record_id, seller: row.seller, iban: row.iban, return: row.return || null
@@ -1872,6 +1874,53 @@ export function createAdminPortal({ usersJson, sessionSecret, airtableToken, air
       if (err instanceof PayoutError) return res.status(err.status).json({ error: err.message });
       console.error("[admin] payout export failed:", err.message);
       res.status(502).json({ error: "The export failed. Check the units before trying again: some may already be marked Paid." });
+    }
+  });
+
+  // The same payments from the Mollie Business Account (admin/mollieBusiness.js):
+  // draft transfers, approved in the Mollie app, then paid instantly.
+  let mollieBusiness = null;
+  router.post("/api/admin/payouts/mollie-pay", async (req, res) => {
+    try {
+      if (!mollieBusinessConfigured()) return res.status(503).json({ error: "Mollie is not set up on the server yet (MOLLIE_BUSINESS_TOKEN)." });
+      mollieBusiness ||= createMollieBusiness();
+      const markPaid = req.body?.mark_paid !== false;
+      const result = await payPayoutsViaMollie({
+        payments: req.body?.payments,
+        markPaid,
+        payAnyway: req.body?.pay_anyway === true,
+        airtable,
+        openReturns: returns.openByUnit,
+        mollie: mollieBusiness
+      });
+
+      if (result.marked) cache.clear();
+      for (const unit of result.units) {
+        audit.record({
+          actor: req.admin,
+          action: markPaid ? "Payout sent to Mollie and marked paid" : "Payout sent to Mollie",
+          source: "units",
+          recordId: unit.id,
+          label: unit.item,
+          details: { seller: unit.seller, draft: unit.draft, total: result.total }
+        });
+      }
+
+      const amount = result.total.toLocaleString("nl-NL", { style: "currency", currency: "EUR" });
+      const failed = result.failed.map((f) => `${f.name} (${f.items.join(", ")}): ${f.error}`).join("; ");
+      res.status(result.count ? 200 : 502).json({
+        ok: result.count > 0,
+        transfers: result.transfers,
+        failed: result.failed,
+        error: result.count ? undefined : `Nothing was sent to Mollie. ${failed}`,
+        message: `${result.count} transfer${result.count === 1 ? "" : "s"} (${amount}) waiting for approval in the Mollie app` +
+          (markPaid ? `; ${result.marked} unit${result.marked === 1 ? "" : "s"} marked Paid` : "") +
+          (failed ? `. Not sent, still on To Pay: ${failed}` : "") + "."
+      });
+    } catch (err) {
+      if (err instanceof PayoutError || err instanceof MollieBusinessError) return res.status(err.status).json({ error: err.message });
+      console.error("[admin] mollie payout failed:", err.message);
+      res.status(502).json({ error: "Sending to Mollie failed. Check the units and the Mollie app before trying again." });
     }
   });
 

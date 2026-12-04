@@ -1,0 +1,114 @@
+// admin/mollieBusiness.js
+//
+// The Mollie Business Account (the IBAN at Mollie, opened 04-12-2026): seller
+// payouts as draft transfers. A draft moves no money until someone approves it
+// in the Mollie app; then it goes out as SEPA Instant. Fully automatic
+// transfers (POST /v2/business-accounts/transfers) need Mollie's Outbound
+// Payments approval, which we do not have.
+//
+// Auth: an advanced access token (access_...) made in Mollie > Developers >
+// API keys with business-accounts.read, business-account-draft-transfers.read
+// and business-account-draft-transfers.write, and a public key registered with
+// it. Live requests are signed with that key (Ed25519, docs "request signing").
+//
+// Env: MOLLIE_BUSINESS_TOKEN, MOLLIE_SIGNING_KEY (the private key PEM; "\n"
+// written out works too), MOLLIE_BUSINESS_IBAN (optional, else the first
+// active account).
+
+import crypto from "node:crypto";
+
+const BASE = "https://api.mollie.com";
+const text = (value) => (value === null || value === undefined ? "" : String(value).trim());
+
+export class MollieBusinessError extends Error {
+  constructor(message, status = 502) {
+    super(message);
+    this.status = status;
+  }
+}
+
+export function mollieBusinessConfigured(env = process.env) {
+  return Boolean(text(env.MOLLIE_BUSINESS_TOKEN));
+}
+
+function signingKey(env) {
+  const pem = text(env.MOLLIE_SIGNING_KEY).replace(/\\n/g, "\n");
+  return pem ? crypto.createPrivateKey(pem) : null;
+}
+
+/** method \n path \n sorted query \n signed-at \n idempotency key \n sha256(body), signed with Ed25519. */
+export function signaturePayload({ method, url, signedAt, idempotencyKey = "", body = "" }) {
+  const u = new URL(url);
+  const query = [...u.searchParams.entries()]
+    .sort(([a, x], [b, y]) => (a === b ? (x < y ? -1 : x > y ? 1 : 0) : a < b ? -1 : 1))
+    .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`)
+    .join("&");
+  const hash = crypto.createHash("sha256").update(body, "utf8").digest("hex");
+  return [method.toLowerCase(), u.pathname, query, signedAt, idempotencyKey, hash].join("\n");
+}
+
+export function createMollieBusiness({ env = process.env, fetchImpl = fetch, now = () => new Date() } = {}) {
+  const token = text(env.MOLLIE_BUSINESS_TOKEN);
+  const key = signingKey(env);
+  let account = null;
+
+  async function call(method, path, { body, idempotencyKey } = {}) {
+    if (!token) throw new MollieBusinessError("Mollie is not set up: MOLLIE_BUSINESS_TOKEN is missing on the server.", 503);
+    const url = `${BASE}${path}`;
+    const raw = body === undefined ? "" : JSON.stringify(body);
+    const headers = { Authorization: `Bearer ${token}`, Accept: "application/hal+json" };
+    if (raw) headers["Content-Type"] = "application/json";
+    if (idempotencyKey) headers["Idempotency-Key"] = idempotencyKey;
+    if (key) {
+      const signedAt = now().toISOString(); // millisecond precision, as Mollie asks
+      headers["X-Client-Signed-At"] = signedAt;
+      headers["X-Client-Signature"] = crypto
+        .sign(null, Buffer.from(signaturePayload({ method, url, signedAt, idempotencyKey, body: raw }), "utf8"), key)
+        .toString("base64");
+    }
+    const res = await fetchImpl(url, { method, headers, body: raw || undefined });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const detail = text(data.detail || data.title) || `HTTP ${res.status}`;
+      throw new MollieBusinessError(`Mollie: ${detail}${data.field ? ` (${data.field})` : ""}`, res.status === 422 || res.status === 400 ? 400 : 502);
+    }
+    return data;
+  }
+
+  /** The account we pay from: MOLLIE_BUSINESS_IBAN, or the first active one. */
+  async function payingAccount() {
+    if (account) return account;
+    const wanted = text(env.MOLLIE_BUSINESS_IBAN).replace(/\s+/g, "").toUpperCase();
+    if (wanted) return (account = { iban: wanted, name: "", id: "" });
+    const data = await call("GET", "/v2/business-accounts/accounts");
+    const list = data?._embedded?.businessAccounts || [];
+    const found = list.find((a) => a.status === "active") || list[0];
+    if (!found) throw new MollieBusinessError("Mollie: no business account found for this token.");
+    return (account = {
+      id: found.id,
+      iban: text(found.accountDetails?.iban).replace(/\s+/g, ""),
+      name: text(found.accountDetails?.accountHolderName || found.accountDetails?.name),
+      balance: Number(found.balance?.total?.value)
+    });
+  }
+
+  return {
+    payingAccount,
+    /** One draft transfer, waiting for approval in the Mollie app. */
+    async createDraftTransfer({ name, iban, amount, description, idempotencyKey }) {
+      const from = await payingAccount();
+      return call("POST", "/v2/business-accounts/draft-transfers", {
+        idempotencyKey,
+        body: {
+          debtorIban: from.iban,
+          creditor: { fullName: text(name).slice(0, 70), account: { iban } },
+          amount: { currency: "EUR", value: (Math.round(Number(amount) * 100) / 100).toFixed(2) },
+          description: text(description).slice(0, 140)
+        }
+      });
+    },
+    async getDraftTransfer(id) {
+      return call("GET", `/v2/business-accounts/draft-transfers/${encodeURIComponent(id)}`);
+    }
+  };
+}
