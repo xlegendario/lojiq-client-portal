@@ -40,6 +40,10 @@ const TICKET_ORDER_FIELDS = ["Order ID", "Store Name", "Shopify Order Number", "
 
 export const SELLER_FIELDS = ["Seller ID", "Full Name", "Company Name", "Discord", "Payout Info"];
 
+// Suppliers paid per batch, not as normal sellers: never in Seller Payouts
+// (Dario, 04-12-2026).
+export const BATCH_PAID_SELLERS = new Set(["SE-00455"]);
+
 export const SHIPPING_FILTERS = ["all", "shipped", "delivered", "shipped_or_delivered", "not_shipped"];
 
 class PayoutError extends Error {
@@ -230,7 +234,8 @@ export async function loadPayouts(airtable, { shipping = "all", type = "", searc
     .filter(([ticket, orderId]) => ticket && orderId && ticket !== orderId)
     .map(([ticket]) => ticket);
   const ticketOrders = await loadTicketOrders(airtable, movedTickets).catch(() => new Map());
-  const allRows = records.map((record) => unitRow(record, sellers, orderIds, ticketOrders));
+  const allRows = records.map((record) => unitRow(record, sellers, orderIds, ticketOrders))
+    .filter((row) => !BATCH_PAID_SELLERS.has(row.seller.id));
 
   if (openReturns) {
     const running = await openReturns(allRows.map((row) => row.id)).catch(() => new Map());
