@@ -448,7 +448,7 @@ const cents = (n) => Math.round(Number(n) * 100);
 
 /*
  * payments: [{ ids: [unit record ids], code }]. One id is a transfer for that
- * unit, its description the ticket and the Item ID. Several ids are a bulk
+ * unit, its description the ticket only (never the Item ID). Several ids are a bulk
  * payment to one seller: the description is the code, and with markPaid the
  * units get the Payment Note "total (code)", the way Dario writes it by hand.
  * A single unit keeps its Payment Note.
@@ -566,7 +566,7 @@ async function planTransfers({ payments, payAnyway, airtable, openReturns }) {
     const sum = Math.round(units.reduce((s, u) => s + cents(u.amount), 0)) / 100;
     if (units.length === 1) {
       const u = units[0];
-      return { units, note: "", endToEnd: u.item, amount: sum, name: u.seller.name, iban: u.iban, description: [u.reference_id, u.item].filter(Boolean).join(" ") };
+      return { units, note: "", endToEnd: u.item, amount: sum, name: u.seller.name, iban: u.iban, description: u.reference_id || u.item };
     }
     const code = text(p.code).toUpperCase();
     // The code Rompslomp's linking reads: 2-5 letters, the date, optional -n.

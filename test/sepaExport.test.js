@@ -32,7 +32,7 @@ test("buildPain001 writes one transaction per payment, batch booking off", () =>
     createdAt: new Date("2026-11-30T10:00:00Z"),
     executionDate: "2026-12-01",
     payments: [
-      { endToEnd: "CS-1", amount: 100.1, name: "Seller A", iban: "NL21INGB0109644271", description: "ORD-030635 CS-1" },
+      { endToEnd: "CS-1", amount: 100.1, name: "Seller A", iban: "NL21INGB0109644271", description: "ORD-030635" },
       { endToEnd: "MON20263011", amount: 50.2, name: "Seller <B>", iban: "DE89370400440532013000", description: "MON20263011" }
     ]
   });
@@ -79,7 +79,7 @@ test("exportPayouts: one transfer per unit or per bulk; every unit gets the batc
   });
   assert.equal(result.count, 2);
   assert.equal(result.total, 200);
-  assert.match(result.xml, /<Ustrd>ORD-010001 CS-10001<\/Ustrd>/);
+  assert.match(result.xml, /<Ustrd>ORD-010001<\/Ustrd>/);
   assert.match(result.xml, /<Ustrd>MON20263011<\/Ustrd>/);
   assert.match(result.xml, /<InstdAmt Ccy="EUR">100\.00<\/InstdAmt>/);
   // ING books the file as one batch payment: its id is every unit's Payment Note.

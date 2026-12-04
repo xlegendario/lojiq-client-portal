@@ -94,7 +94,7 @@ test("payPayoutsViaMollie: a draft per payment; bulk gets total (code), a failed
   assert.equal(result.count, 2);
   assert.equal(result.total, 200);
   assert.deepEqual(sent.map((t) => [t.name, t.iban, t.amount, t.description]), [
-    ["Anna", "NL21INGB0109644271", 100, "ORD-010001 CS-10001"],
+    ["Anna", "NL21INGB0109644271", 100, "ORD-010001"],
     ["Monday BV", "DE89370400440532013000", 100, "MON20260412"]
   ]);
   assert.notEqual(sent[0].idempotencyKey, sent[1].idempotencyKey);

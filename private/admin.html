@@ -2462,7 +2462,7 @@
     const sumOf = (rs) => money2(rs.reduce((s, row) => s + row.amount, 0));
     const units = list.reduce((n, g) => n + g.rows.length, 0);
     const codeOf = (g) => (paymentNote(g.rows[0], sumOf(g.rows)).match(/\(([^)]*)\)/) || [])[1] || "";
-    const itemsOf = (g) => esc(g.rows.map((row) => [row.reference_id, row.item].filter(Boolean).join(" ")).join(", "));
+    const itemsOf = (g) => esc(g.rows.map((row) => row.reference_id || row.item).join(", "));
 
     $("actionTitle").textContent = `Payment Export · ${units} ${units === 1 ? "unit" : "units"} · ${money.format(sumOf(list.flatMap((g) => g.rows)))}`;
     $("actionText").classList.remove("blocked");
@@ -2481,7 +2481,7 @@
         const bulk = g.rows.length > 1
           ? `<label class="note" style="display:flex;gap:8px;align-items:center;margin-top:6px;cursor:pointer"><input type="checkbox" id="sepaBulk${i}" data-sepa-bulk="${i}"> Bulk payment: one transfer of ${esc(money.format(sum))} with this code in the description</label><input class="input" id="sepaCode${i}" maxlength="20" value="${esc(codeOf(g))}" style="display:none">`
           : "";
-        return `<p class="note"><strong>${esc(g.seller.name)}</strong> · ${esc(g.iban.replace(/(.{4})/g, "$1 ").trim())} · ${g.rows.length} · ${esc(money.format(sum))}<br>${esc(g.rows.map((row) => [row.reference_id, row.item].filter(Boolean).join(" ")).join(", "))}</p>${bulk}`;
+        return `<p class="note"><strong>${esc(g.seller.name)}</strong> · ${esc(g.iban.replace(/(.{4})/g, "$1 ").trim())} · ${g.rows.length} · ${esc(money.format(sum))}<br>${esc(g.rows.map((row) => row.reference_id || row.item).join(", "))}</p>${bulk}`;
       }).join("") +
       (missing.length
         ? `<p class="note" style="margin-top:12px"><strong>No IBAN</strong>: fill one in to pay them now; it is kept on the seller. Left empty, they stay on To Pay.</p>` +
@@ -2490,10 +2490,17 @@
         : "") +
       (paypal.length
         ? `<p class="note" style="margin-top:12px"><strong>PayPal</strong>: not in the file. Pay them in PayPal, then tick who is paid; only those are marked Paid (Payment Note "PayPal"). The rest stay on To Pay.</p>` +
-          paypal.map((g, i) => `<div class="note" style="margin:6px 0"><strong>${esc(g.seller.name)}</strong> · <strong>${esc(money.format(sumOf(g.rows)))}</strong> · ${esc(g.channel.address)}
+          // One PayPal payment per order, like the bank file (04-12-2026): its
+          // own amount, the order as description, its own tick.
+          paypal.map((g, i) => `<div class="note" style="margin:6px 0"><strong>${esc(g.seller.name)}</strong> · ${esc(g.channel.address)}
             <button class="act" type="button" data-copy="${esc(g.channel.address)}" title="Copy the PayPal address">Copy</button>
-            <button class="act" type="button" data-copy="${esc(sumOf(g.rows).toFixed(2))}" title="Copy the amount">Copy amount</button><br>${itemsOf(g)}
-            <label style="display:flex;gap:8px;align-items:center;margin-top:4px;cursor:pointer"><input type="checkbox" id="sepaPaypal${i}"> Paid via PayPal</label></div>`).join("")
+            ${g.rows.map((row, j) => `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:4px">
+              <label style="display:flex;gap:6px;align-items:center;cursor:pointer"><input type="checkbox" id="sepaPaypal${i}_${j}"> Paid</label>
+              <strong>${esc(money.format(row.amount))}</strong>
+              <button class="act" type="button" data-copy="${esc(Number(row.amount).toFixed(2))}" title="Copy the amount">Copy amount</button>
+              <span>${esc(row.reference_id || row.item)}</span>
+              <button class="act" type="button" data-copy="${esc(row.reference_id || row.item)}" title="Copy the description">Copy description</button>
+            </div>`).join("")}</div>`).join("")
         : "") +
       (offPay.length ? `<p class="note" style="color:var(--bad, #d05050)">Not on To Pay anymore: ${esc(offPay.map((row) => row.item).join(", "))}. Refresh the list first.</p>` : "") +
       (returning.length ? `<label class="note" style="display:flex;gap:8px;align-items:center;cursor:pointer"><input type="checkbox" id="sepaPayAnyway"> Pay anyway: a return is still running for ${esc(returning.map((row) => `${row.item} (${row.return.number})`).join(", "))}</label>` : "") +
@@ -2540,7 +2547,7 @@
     });
     const markPaid = $("sepaMarkPaid").checked;
     const filled = missing.map((g, i) => ({ g, iban: ($(`sepaIban${i}`)?.value || "").trim() })).filter((x) => x.iban);
-    const paidPaypal = paypal.filter((g, i) => $(`sepaPaypal${i}`)?.checked);
+    const paidPaypal = paypal.map((g, i) => ({ ...g, rows: g.rows.filter((row, j) => $(`sepaPaypal${i}_${j}`)?.checked) })).filter((g) => g.rows.length);
 
     if (!payments.length && !filled.length && !paidPaypal.length) {
       $("actionError").textContent = "Nothing to pay: fill in an IBAN or tick a PayPal payment.";
