@@ -190,7 +190,7 @@ export function createRompslompWeb({ email, password, slug = COMPANY_SLUG, fetch
      * A journal entry from a bank payment for its whole amount: the bank on
      * its own side, `toLabel` (as Rompslomp names the account) on the other.
      */
-    async bookToAccount(paymentId, { toLabel = "", toName = "", description }) {
+    async bookToAccount(paymentId, { toLabel = "", toName = "", description, negative = null }) {
       const res = await page(`${base}/boekingen/new_from_payment?payment_id=${paymentId}`, { xhr: true });
       const form = modalBody(res.body);
       const action = decode(form.match(/<form[^>]+action="([^"]*\/boekingen\?[^"]*)"/)?.[1] || "");
@@ -208,8 +208,13 @@ export function createRompslompWeb({ email, password, slug = COMPANY_SLUG, fetch
       if (!fromId || !toId || !amount) throw new RompslompWebError(`Journal form incomplete (from ${fromId || "?"}, to ${toId || "?"}, amount ${amount || "?"}).`);
 
       // is_negative is a hidden "false" followed by a checkbox "true": the
-      // bank keeps the side the form gave it, the other line the opposite.
-      const bankNegative = /name="transfer\[transfer_lines_attributes\]\[0\]\[is_negative\]"[^>]*checked/.test(form) || amount < 0;
+      // payment's own account is credited when money went out. The form
+      // shows the amount without its sign and its checkbox cannot be read
+      // (04-12-2026: every outgoing line was booked the wrong way round), so
+      // the caller passes the payment's sign.
+      const bankNegative = negative === null
+        ? /name="transfer\[transfer_lines_attributes\]\[0\]\[is_negative\]"[^>]*checked/.test(form) || amount < 0
+        : Boolean(negative);
       const body = new URLSearchParams();
       for (const [k, v] of [
         ["authenticity_token", csrf],
@@ -498,9 +503,20 @@ export async function runLinking({ deps, dry = true, verify = false, limit = Inf
           }
           result = { ok: true };
         } else if (row.target.kind === "account") {
+          const negative = Number(row.amount) < 0;
           result = await web.bookToAccount(payment.id, row.target.label
-            ? { toName: row.target.label, description: row.reference.replace(/ \(.*$/, "") }
-            : { toLabel: KRUISPOSTEN_LABEL, description: row.reference.replace(/ \(.*$/, "") });
+            ? { toName: row.target.label, description: row.reference.replace(/ \(.*$/, ""), negative }
+            : { toLabel: KRUISPOSTEN_LABEL, description: row.reference.replace(/ \(.*$/, ""), negative });
+          // The web taking the journal is no proof: the payment must have
+          // nothing left to book now.
+          if (result.ok) {
+            const after = (await web.payments(WEB_ACCOUNT[row.account], searchFor(row)))
+              .filter((r) => r.date === row.paid_at && cents(r.amount) === cents(row.amount) && sameText(r.description, row.description));
+            const left = after.length === 1 ? after[0].left : null;
+            if (left == null || cents(left) !== 0) {
+              throw new RompslompWebError(`Rompslomp took the journal, but the payment has € ${left ?? "?"} left: ${strip(result.body).slice(0, 160)}`);
+            }
+          }
         } else {
           const kind = row.target.kind === "invoice" ? "earning" : "expense";
           const choice = choosePick(await web.pick(kind, payment.id, row.target.number, "all"), row);
