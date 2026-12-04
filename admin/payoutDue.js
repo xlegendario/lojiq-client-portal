@@ -200,7 +200,7 @@ export const INBOUND_HANDLING_DAYS = 2;
 export function createArrivalLookup({ db }) {
   return async function arrivalsFor(references) {
     const out = new Map();
-    const refs = [...new Set(references.map(text).filter((ref) => /^(ORD|MWTB)-d+$/i.test(ref)))];
+    const refs = [...new Set(references.map(text).filter((ref) => /^(ORD|MWTB)-\d+$/i.test(ref)))];
     for (let i = 0; i < refs.length; i += 150) {
       const list = refs.slice(i, i + 150).map((ref) => `"${ref}"`).join(",");
       const rows = await db.get(`inbound_arrivals?select=reference,received_at&reference=in.(${encodeURIComponent(list)})`);

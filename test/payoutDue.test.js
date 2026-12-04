@@ -112,3 +112,13 @@ test("payout terms: set checks the input and writes on the start day", async () 
   assert.equal(inserted[0].body[0].working_days, 10);
   await assert.rejects(createPayoutTerms({ db: { get: async () => [{ id: 1, effective_from: "2026-01-01" }] } }).remove(1), /at least one/);
 });
+
+test("arrivals: the lookup asks Supabase for order and WTB references only", async () => {
+  const { createArrivalLookup } = await import("../admin/payoutDue.js");
+  const asked = [];
+  const db = { async get(path) { asked.push(decodeURIComponent(path)); return [{ reference: "ORD-033952", received_at: "2026-11-27T14:22:20Z" }]; } };
+  const found = await createArrivalLookup({ db })(["ORD-033952", "MWTB-000598", "EXTD-000189", "", "ORD-033952"]);
+  assert.equal(asked.length, 1);
+  assert.match(asked[0], /inbound_arrivals\?.*reference=in\.\("ORD-033952","MWTB-000598"\)/);
+  assert.equal(found.get("ORD-033952").received_at, "2026-11-27T14:22:20Z");
+});
