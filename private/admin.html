@@ -2202,7 +2202,8 @@
    * closing the tickets on Discord and asking for a review. Read from the
    * admin action log. Just the list: no ticks (Dario: too much work).
    */
-  const paymentsLog = { data: null, at: 0 };
+  // open: "day|seller" keys of sellers whose units are folded out.
+  const paymentsLog = { data: null, at: 0, open: new Set() };
   async function loadPaymentsLog(ticket, fresh = false) {
     $("crumb").textContent = "Finance";
     $("viewTitle").textContent = "Seller Payouts";
@@ -2224,6 +2225,15 @@
     drawPaymentsLog();
   }
 
+  $("tableBody").addEventListener("click", (event) => {
+    const row = event.target.closest("tr[data-log-seller]");
+    if (!row) return;
+    const key = row.dataset.logSeller;
+    if (paymentsLog.open.has(key)) paymentsLog.open.delete(key);
+    else paymentsLog.open.add(key);
+    drawPaymentsLog();
+  });
+
   function drawPaymentsLog() {
     const needle = state.q.trim().toLowerCase();
     const days = (paymentsLog.data?.days || []).map((d) => ({
@@ -2240,14 +2250,25 @@
       `<tr class="group-row"><td colspan="7"><div class="group-head"><strong>${esc(dayLabel(d.day))}</strong> · ${d.sellers.length} ${d.sellers.length === 1 ? "seller" : "sellers"} · ${d.count} ${d.count === 1 ? "unit" : "units"} · ${esc(money.format(d.total))}</div></td></tr>` +
       d.sellers.map((s) => {
         const who = `<strong>${esc(s.seller.name)}</strong>${s.seller.discord ? ` <span class="note">@${esc(s.seller.discord)}</span>` : ""}`;
-        const head = s.units.length > 1
-          ? `<tr style="background:var(--strip)"><td colspan="7">${who} <span class="note">· ${s.units.length} units · ${esc(money.format(s.total))}</span></td></tr>`
-          : "";
-        return head + s.units.map((u) => `<tr>
-        <td>${who}</td>
+        const time = (u) => esc(new Date(u.at).toLocaleTimeString("nl-NL", { hour: "2-digit", minute: "2-digit", timeZone: "Europe/Amsterdam" }));
+        const unitRow = (u, inner) => `<tr${inner ? ' class="log-unit"' : ""}>
+        <td>${inner ? "" : who}</td>
         <td>${esc(u.ticket || "—")}</td><td class="id">${esc(u.item)}</td><td>${esc(u.product)}</td>
         <td class="money">${esc(money.format(u.amount))}</td><td>${esc(u.how)}</td>
-        <td><span class="note">${esc(u.by || "")} ${esc(new Date(u.at).toLocaleTimeString("nl-NL", { hour: "2-digit", minute: "2-digit", timeZone: "Europe/Amsterdam" }))}</span></td></tr>`).join("");
+        <td><span class="note">${esc(u.by || "")} ${time(u)}</span></td></tr>`;
+        if (s.units.length === 1) return unitRow(s.units[0], false);
+        // Several units: one line, folded out on a click.
+        const key = `${d.day}|${s.seller.id || s.seller.name}`;
+        const open = paymentsLog.open.has(key) || Boolean(needle);
+        const tickets = [...new Set(s.units.map((u) => u.ticket).filter(Boolean))];
+        const how = [...new Set(s.units.map((u) => u.how))].join(", ");
+        const head = `<tr data-log-seller="${esc(key)}" style="cursor:pointer" title="${open ? "Fold in" : "Show the units"}">
+        <td><span aria-hidden="true">${open ? "▾" : "▸"}</span> ${who}</td>
+        <td>${tickets.length === 1 ? esc(tickets[0]) : `${tickets.length} tickets`}</td>
+        <td colspan="2"><strong>${s.units.length} units</strong></td>
+        <td class="money"><strong>${esc(money.format(s.total))}</strong></td><td>${esc(how)}</td>
+        <td><span class="note">${esc(s.units[0].by || "")} ${time(s.units[0])}</span></td></tr>`;
+        return head + (open ? s.units.map((u) => unitRow(u, true)).join("") : "");
       }).join("")
     ).join("");
     $("rowCount").textContent = "";
