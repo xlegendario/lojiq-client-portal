@@ -1957,11 +1957,11 @@
     document.title = `${isPayouts ? "Seller Payouts" : "Open Payments"} · Lojiq Admin`;
 
     $("tableHead").innerHTML = isPayouts && state.payoutLayout !== "seller"
-      ? `<tr><th class="check"></th><th class="date">Due</th><th class="date">Delivered</th><th>Seller</th><th class="id">Item ID</th><th>Product</th><th>Size</th>
-         <th>Ticket</th><th class="money">Payout</th><th>Payout Info</th></tr>`
+      ? `<tr><th class="check"></th><th class="date">Due</th><th class="date">Delivered</th><th>Seller</th><th>Ticket</th><th>Store</th><th>Product</th><th>Size</th>
+         <th class="id">Item ID</th><th class="money">Payout</th><th>Payout Info</th></tr>`
       : isPayouts
-      ? `<tr><th class="check"></th><th class="image">Picture</th><th class="id">Item ID</th><th>Type</th><th>Product</th><th>Size</th>
-         <th>Ticket</th><th>Shopify</th><th class="money">Payout</th><th class="money">Shipping Deduction</th><th class="status">Verification Status</th>
+      ? `<tr><th class="check"></th><th class="image">Picture</th><th>Ticket</th><th>Store</th><th>Type</th><th>Product</th><th>Size</th>
+         <th class="id">Item ID</th><th>Shopify</th><th class="money">Payout</th><th class="money">Shipping Deduction</th><th class="status">Verification Status</th>
          <th class="status">Shipping Status</th><th>Track</th><th class="date">Purchase Date</th><th class="date">Delivered</th><th class="date">Due</th></tr>`
       : `<tr><th class="check"></th><th class="image">Picture</th><th class="id">ID</th><th>Type</th><th>Shopify</th><th>Rompslomp Invoice</th>
          <th>Product</th><th>Size</th><th class="money">Amount</th><th class="status">Status</th><th class="status">Fulfillment Status</th><th class="status">Shipping Status</th><th>Track</th>
@@ -2091,6 +2091,10 @@
     return `${weekday} ${day.slice(8, 10)}-${day.slice(5, 7)}-${day.slice(0, 4)}`;
   }
 
+  // The order (Ticket), copyable, with its running return under it so it
+  // stays in view on a small screen (04-12-2026).
+  const ticketCell = (row) => `<span class="copy-cell">${render("id", { value: row.reference_id })}${copyButton(row.reference_id, "Ticket Number")}</span>${row.return ? `<br><a class="return-badge" href="/admin/returns?q=${encodeURIComponent(row.return.number)}" title="A return is running: paying it asks for a second confirmation">↩ ${esc(row.return.number)}</a>` : ""}`;
+
   function drawScheduleRows() {
     const m = MONEY.payouts;
     const today = amsterdamToday();
@@ -2109,10 +2113,11 @@
         <td class="date">${due}</td>
         <td class="date">${deliveredCell(row)}</td>
         <td><div class="seller-cell"><strong>${esc(row.seller.name)}</strong><span class="meta">${esc([row.seller.id, row.seller.discord && `@${row.seller.discord.replace(/^@/, "")}`].filter(Boolean).join(" · "))}</span></div></td>
-        <td class="id">${render("id", { value: row.item })}${row.return ? ` <a class="return-badge" href="/admin/returns?q=${encodeURIComponent(row.return.number)}" title="A return is running: paying it asks for a second confirmation">↩ ${esc(row.return.number)}</a>` : ""}</td>
+        <td>${ticketCell(row)}</td>
+        <td>${render("text", { value: row.store })}</td>
         <td>${render("text", { value: row.product })}</td>
         <td>${render("text", { value: row.size })}</td>
-        <td><span class="copy-cell">${render("id", { value: row.reference_id })}${copyButton(row.reference_id, "Ticket Number")}</span></td>
+        <td class="id">${render("id", { value: row.item })}</td>
         <td class="money"><span class="copy-cell">${render("money", { value: row.amount })}${copyButton(row.amount ? bankAmount(row.amount) : "", "Payout")}</span></td>
         <td>${info ? `<span class="copy-cell">${esc(info)}${copyButton(info, "Payout Info")}</span>` : '<span class="payout-info missing">No Payout Info</span>'}</td>
       </tr>`;
@@ -2133,7 +2138,7 @@
 
       if (isPayouts) {
         const info = group.seller.payout_info;
-        head = `<tr class="group-row"><td colspan="16"><div class="group-head">
+        head = `<tr class="group-row"><td colspan="17"><div class="group-head">
           ${groupBox}
           <span class="copy-cell"><strong>${esc(group.seller.name)}</strong>${copyButton(group.seller.name, "Name")}</span>
           ${group.seller.id ? `<span class="meta">${esc(group.seller.id)}</span>` : ""}
@@ -2165,12 +2170,13 @@
           return `<tr data-unit="${esc(row.id)}">
             ${box}
             <td class="image">${render("image", { value: row.picture })}</td>
-            <td class="id">${render("id", { value: row.item })}${row.return ? ` <a class="return-badge" href="/admin/returns?q=${encodeURIComponent(row.return.number)}" title="A return is running: paying it asks for a second confirmation">↩ ${esc(row.return.number)}</a>` : ""}</td>
+            <td>${ticketCell(row)}</td>
+            <td>${render("text", { value: row.store })}</td>
             <td>${render("text", { value: row.type })}</td>
             <td>${render("text", { value: row.product })}</td>
             <td>${render("text", { value: row.size })}</td>
-            <td><span class="copy-cell">${render("id", { value: row.reference_id })}${copyButton(row.reference_id, "Ticket Number")}</span></td>
-            <td>${render("text", { value: row.shopify })}${row.now_on ? `<br><span class="dash" title="This pair has since been linked to a newer order">now on ${esc(row.now_on)}</span>` : ""}</td>
+            <td class="id">${render("id", { value: row.item })}</td>
+            <td>${render("text", { value: row.shopify_number || row.shopify })}${row.now_on ? `<br><span class="dash" title="This pair has since been linked to a newer order">now on ${esc(row.now_on)}</span>` : ""}</td>
             <td class="money"><span class="copy-cell">${render("money", { value: row.amount })}${copyButton(row.amount ? bankAmount(row.amount) : "", "Payout")}</span></td>
             <td class="money">${row.deduction ? render("money", { value: row.deduction }) : '<span class="dash">—</span>'}</td>
             <td class="status">${render("status", { value: row.verification })}</td>

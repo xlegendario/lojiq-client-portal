@@ -110,6 +110,9 @@ function unitRow(record, sellers, orderIds = new Map(), ticketOrders = new Map()
     ? [text(first(original["Store Name"])), text(first(original["Shopify Order Number"]))].filter(Boolean).join(" · ")
     : onOrder ? [text(first(f["Store Name"])), text(first(f["Shopify Order Number"]))].filter(Boolean).join(" · ") : "";
   if (ticket) reference = [ticket, shopify, nowOn && `now on ${nowOn}`].filter(Boolean).join(" · ");
+  // The store the pair was sold to, as its own column (04-12-2026).
+  const store = original ? text(first(original["Store Name"])) : onOrder ? text(first(f["Store Name"])) : onWtb ? "Member WTB" : deal ? "External Sale" : "";
+  const shopifyNumber = original ? text(first(original["Shopify Order Number"])) : onOrder ? text(first(f["Shopify Order Number"])) : "";
 
   return {
     id: record.id,
@@ -132,6 +135,8 @@ function unitRow(record, sellers, orderIds = new Map(), ticketOrders = new Map()
     linked_id: linkedId,
     now_on: nowOn,
     shopify,
+    store,
+    shopify_number: shopifyNumber,
     shipping: original ? text(first(original["Shipping Status"])) : onOrder ? text(first(f["Shipping Status"])) : onWtb ? text(first(f["Shipping Status (MWTB)"])) : "",
     track: original ? webUrl(original["Tracking URL"]) : onOrder ? webUrl(f["Tracking URL (from Unfulfilled Orders Log)"]) : onWtb ? webUrl(f["Tracking URL (MWTB)"]) : "",
     date: text(f["Purchase Date"]),
