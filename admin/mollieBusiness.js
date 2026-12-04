@@ -56,7 +56,7 @@ export function createMollieBusiness({ env = process.env, fetchImpl = fetch, now
     if (!token) throw new MollieBusinessError("Mollie is not set up: MOLLIE_BUSINESS_TOKEN is missing on the server.", 503);
     const url = `${BASE}${path}`;
     const raw = body === undefined ? "" : JSON.stringify(body);
-    const headers = { Authorization: `Bearer ${token}`, Accept: "application/hal+json" };
+    const headers = { Authorization: `Bearer ${token}`, Accept: "application/json" };
     if (raw) headers["Content-Type"] = "application/json";
     if (idempotencyKey) headers["Idempotency-Key"] = idempotencyKey;
     if (key) {
