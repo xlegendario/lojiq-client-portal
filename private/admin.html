@@ -2242,12 +2242,20 @@
     const tick = (u, what, on) => `<td class="check"><input type="checkbox" data-log-tick="${what}" data-log-ids="${esc(u.id)}" ${on ? "checked" : ""} aria-label="${what === "ticket" ? "Ticket closed" : "Review asked"}"></td>`;
     $("tableBody").innerHTML = days.map((d) =>
       `<tr class="group-row"><td colspan="9"><div class="group-head"><strong>${esc(dayLabel(d.day))}</strong> · ${d.count} ${d.count === 1 ? "unit" : "units"} · ${esc(money.format(d.total))}${d.open ? ` · <strong>${d.open}</strong> open` : " · all done"}</div></td></tr>` +
-      d.sellers.map((s) => s.units.map((u, i) => `<tr>
+      d.sellers.map((s) => {
+        // A seller with several units: one row on top that ticks them all.
+        const all = (what, key) => `<td class="check"><input type="checkbox" data-log-tick="${what}" data-log-ids="${esc(s.units.map((u) => u.id).join(","))}" ${s.units.every((u) => u[key]) ? "checked" : ""} aria-label="All of ${esc(s.seller.name)}"></td>`;
+        const who = `<strong>${esc(s.seller.name)}</strong>${s.seller.discord ? ` <span class="note">@${esc(s.seller.discord)}</span>` : ""}`;
+        const head = s.units.length > 1
+          ? `<tr style="background:var(--strip)">${all("ticket", "ticket_closed")}${all("review", "review_asked")}<td colspan="7">${who} <span class="note">· ${s.units.length} units · ${esc(money.format(s.total))} · tick here for all of them</span></td></tr>`
+          : "";
+        return head + s.units.map((u) => `<tr>
         ${tick(u, "ticket", u.ticket_closed)}${tick(u, "review", u.review_asked)}
-        <td>${i === 0 ? `<strong>${esc(s.seller.name)}</strong>${s.seller.discord ? `<br><span class="note">@${esc(s.seller.discord)}</span>` : ""}${s.units.length > 1 ? `<br><span class="note">${s.units.length} units · ${esc(money.format(s.total))}</span>` : ""}` : ""}</td>
+        <td>${who}</td>
         <td>${esc(u.ticket || "—")}</td><td class="id">${esc(u.item)}</td><td>${esc(u.product)}</td>
         <td class="money">${esc(money.format(u.amount))}</td><td>${esc(u.how)}</td>
-        <td><span class="note">${esc(u.by || "")} ${esc(new Date(u.at).toLocaleTimeString("nl-NL", { hour: "2-digit", minute: "2-digit", timeZone: "Europe/Amsterdam" }))}</span></td></tr>`).join("")).join("")
+        <td><span class="note">${esc(u.by || "")} ${esc(new Date(u.at).toLocaleTimeString("nl-NL", { hour: "2-digit", minute: "2-digit", timeZone: "Europe/Amsterdam" }))}</span></td></tr>`).join("");
+      }).join("")
     ).join("");
     $("rowCount").textContent = "";
     setState(days.length ? "" : paymentsLog.onlyOpen ? "Everything is closed and asked for. 🎉" : "Nothing paid in the last 14 days.");
