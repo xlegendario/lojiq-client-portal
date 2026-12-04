@@ -50,7 +50,7 @@ import {
   runAction
 } from "./adminActions.js";
 import { PaymentError, followRompslompPayments, loadOpenPayments, markPaidByBankTransfer } from "./adminPayments.js";
-import { PayoutError, SHIPPING_FILTERS, exportPayouts, loadPayoutRows, loadPayouts, markUnitsPaid, payPayoutsViaMollie } from "./adminPayouts.js";
+import { PayoutError, SHIPPING_FILTERS, exportPayouts, loadPayoutRows, loadPayouts, markUnitsPaid, payPayoutsViaMollie, payoutChannel, saveSellerIban } from "./adminPayouts.js";
 import { MollieBusinessError, createMollieBusiness, mollieBusinessConfigured } from "./mollieBusiness.js";
 import { createForwardingStore, mountForwarding } from "./adminForwarding.js";
 import { createBolPagesStore, mountBolPages } from "./adminBolPages.js";
@@ -1852,13 +1852,29 @@ export function createAdminPortal({ usersJson, sessionSecret, airtableToken, air
         mollie_error: mollieError,
         rows: rows.map((row) => ({
           id: row.id, item: row.item, amount: row.amount, status: row.status, reference_id: row.reference_id,
-          seller_key: row.seller_record_id, seller: row.seller, iban: row.iban, return: row.return || null
+          seller_key: row.seller_record_id, seller: row.seller, iban: row.iban, return: row.return || null,
+          // iban / paypal / missing: which part of the dialog the seller is in.
+          channel: payoutChannel(row.seller.payout_info)
         }))
       });
     } catch (err) {
       if (err instanceof PayoutError) return res.status(err.status).json({ error: err.message });
       console.error("[admin] payout export preview failed:", err.message);
       res.status(502).json({ error: "The selected units could not be read." });
+    }
+  });
+
+  // An IBAN filled in in Payment Export, kept on the seller's Payout Info.
+  router.post("/api/admin/payouts/seller-iban", async (req, res) => {
+    try {
+      const saved = await saveSellerIban({ airtable, sellerRecordId: req.body?.seller_record_id, iban: req.body?.iban });
+      cache.clear();
+      audit.record({ actor: req.admin, action: "Seller IBAN added", source: "sellers", recordId: text(req.body?.seller_record_id), label: saved.iban, details: { from: "Payment Export" } });
+      res.json({ ok: true, iban: saved.iban, payout_info: saved.payout_info });
+    } catch (err) {
+      if (err instanceof PayoutError) return res.status(err.status).json({ error: err.message });
+      console.error("[admin] seller iban failed:", err.message);
+      res.status(502).json({ error: "The IBAN could not be saved on the seller." });
     }
   });
 

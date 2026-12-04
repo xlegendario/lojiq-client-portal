@@ -18,7 +18,7 @@
 // the day it is due; units without a delivery yet have neither.
 
 import { addWorkingDays, amsterdamDay, termFor } from "./payoutDue.js";
-import { buildPain001, ibanFrom } from "./sepaExport.js";
+import { buildPain001, ibanFrom, validIban } from "./sepaExport.js";
 
 const text = (value) => (value === null || value === undefined ? "" : String(value).trim());
 const first = (value) => (Array.isArray(value) ? value[0] : value);
@@ -342,6 +342,43 @@ export async function markUnitsPaid({ ids, airtable, openReturns = null, note = 
 export { PayoutError };
 
 // ---------------------------------------------------------------- SEPA export
+
+/*
+ * How a seller is paid, from their Payout Info (free text, 04-12-2026):
+ *   iban     a valid IBAN in it: ING file or Mollie
+ *   paypal   no IBAN, but "PayPal" or an e-mail address: paid by hand in PayPal
+ *   missing  neither: an IBAN has to be filled in first
+ */
+export function payoutChannel(payoutInfo) {
+  const info = text(payoutInfo);
+  const iban = ibanFrom(info);
+  if (iban) return { kind: "iban", iban };
+  const email = info.match(/[^\s<>"'(),;:]+@[^\s<>"'(),;:]+\.[a-z]{2,}/i)?.[0] || "";
+  if (email || /pay\s*pal/i.test(info)) return { kind: "paypal", address: email || info };
+  return { kind: "missing", text: info };
+}
+
+/**
+ * An IBAN filled in in Payment Export, kept on the seller: it becomes Payout
+ * Info when that was empty, otherwise it goes on a line of its own under what
+ * was there, so nothing Dario wrote is lost. Returns the new Payout Info.
+ */
+export async function saveSellerIban({ airtable, sellerRecordId, iban }) {
+  const id = text(sellerRecordId);
+  if (!/^rec[A-Za-z0-9]{14}$/.test(id)) throw new PayoutError("Unknown seller.", 400);
+  const clean = text(iban).toUpperCase().replace(/[\s.\-]/g, "");
+  if (!validIban(clean)) throw new PayoutError(`${text(iban) || "That"} is not a valid IBAN.`, 400);
+  const found = await airtable.byIds(SELLERS, [id], SELLER_FIELDS);
+  if (!found.has(id)) throw new PayoutError("That seller no longer exists.", 404);
+  const before = text(found.get(id)["Payout Info"]);
+  if (ibanFrom(before) === clean) return { payout_info: before, iban: clean };
+  const pretty = clean.replace(/(.{4})/g, "$1 ").trim();
+  // A valid IBAN already there and another one now: Dario decides, not this.
+  if (ibanFrom(before)) throw new PayoutError(`This seller already has ${ibanFrom(before)} in Payout Info. Change it in Airtable if it is wrong.`, 409);
+  const after = before ? `${before}\nIBAN: ${pretty}` : pretty;
+  await airtable.update(SELLERS, id, { "Payout Info": after });
+  return { payout_info: after, iban: clean };
+}
 
 /** The payout rows of these units, as the list shows them, with the seller's IBAN. */
 export async function loadPayoutRows(airtable, ids, { openReturns = null } = {}) {

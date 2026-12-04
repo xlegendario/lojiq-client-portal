@@ -2348,21 +2348,25 @@
     const groups = new Map();
     for (const row of preview.rows) {
       const key = row.seller_key || row.seller.id || row.seller.name;
-      if (!groups.has(key)) groups.set(key, { key, seller: row.seller, iban: row.iban, rows: [] });
+      if (!groups.has(key)) groups.set(key, { key, sellerKey: row.seller_key, seller: row.seller, iban: row.iban, channel: row.channel || { kind: row.iban ? "iban" : "missing" }, rows: [] });
       groups.get(key).rows.push(row);
     }
     const list = [...groups.values()];
+    // Three parts (04-12-2026): by bank, by PayPal (ticked when paid), and
+    // without an IBAN (fill one in to pay them by bank now, it is kept on the seller).
     const payable = list.filter((g) => g.iban);
-    const left = list.filter((g) => !g.iban);
+    const paypal = list.filter((g) => !g.iban && g.channel.kind === "paypal");
+    const missing = list.filter((g) => !g.iban && g.channel.kind !== "paypal");
     const offPay = preview.rows.filter((row) => row.status !== "To Pay");
     const returning = preview.rows.filter((row) => row.return);
 
-    pending = { sepa: { groups: payable } };
+    pending = { sepa: { groups: payable, paypal, missing } };
     const sumOf = (rs) => money2(rs.reduce((s, row) => s + row.amount, 0));
-    const units = payable.reduce((n, g) => n + g.rows.length, 0);
+    const units = list.reduce((n, g) => n + g.rows.length, 0);
     const codeOf = (g) => (paymentNote(g.rows[0], sumOf(g.rows)).match(/\(([^)]*)\)/) || [])[1] || "";
+    const itemsOf = (g) => esc(g.rows.map((row) => [row.reference_id, row.item].filter(Boolean).join(" ")).join(", "));
 
-    $("actionTitle").textContent = `Payment Export · ${units} ${units === 1 ? "unit" : "units"} · ${money.format(sumOf(payable.flatMap((g) => g.rows)))}`;
+    $("actionTitle").textContent = `Payment Export · ${units} ${units === 1 ? "unit" : "units"} · ${money.format(sumOf(list.flatMap((g) => g.rows)))}`;
     $("actionText").classList.remove("blocked");
     $("actionText").textContent = "A SEPA file for ING Zakelijk (import batch), paid from Payout by Kickz Caviar B.V. ING books it as one batch payment; marked Paid, the units get its batch id as Payment Note, so Rompslomp can book it over their purchases.";
 
@@ -2381,18 +2385,35 @@
           : "";
         return `<p class="note"><strong>${esc(g.seller.name)}</strong> · ${esc(g.iban.replace(/(.{4})/g, "$1 ").trim())} · ${g.rows.length} · ${esc(money.format(sum))}<br>${esc(g.rows.map((row) => [row.reference_id, row.item].filter(Boolean).join(" ")).join(", "))}</p>${bulk}`;
       }).join("") +
-      (left.length ? `<p class="note" style="color:var(--bad, #d05050)">Not in the file, no IBAN in Payout Info: ${esc(left.map((g) => `${g.seller.name} (${g.rows.length}, ${money.format(sumOf(g.rows))}${g.seller.payout_info ? `: ${g.seller.payout_info.slice(0, 40)}` : ""})`).join("; "))}. They stay selected.</p>` : "") +
+      (missing.length
+        ? `<p class="note" style="margin-top:12px"><strong>No IBAN</strong>: fill one in to pay them now; it is kept on the seller. Left empty, they stay on To Pay.</p>` +
+          missing.map((g, i) => `<div class="note" style="margin:6px 0"><strong>${esc(g.seller.name)}</strong> · ${g.rows.length} · ${esc(money.format(sumOf(g.rows)))}${g.seller.payout_info ? ` · Payout Info: <em>${esc(g.seller.payout_info.slice(0, 60))}</em>` : " · Payout Info empty"}<br>${itemsOf(g)}
+            <input class="input" id="sepaIban${i}" placeholder="IBAN" autocomplete="off" spellcheck="false" style="margin-top:4px;max-width:320px"></div>`).join("")
+        : "") +
+      (paypal.length
+        ? `<p class="note" style="margin-top:12px"><strong>PayPal</strong>: not in the file. Pay them in PayPal, then tick who is paid; only those are marked Paid (Payment Note "PayPal"). The rest stay on To Pay.</p>` +
+          paypal.map((g, i) => `<div class="note" style="margin:6px 0"><strong>${esc(g.seller.name)}</strong> · <strong>${esc(money.format(sumOf(g.rows)))}</strong> · ${esc(g.channel.address)}
+            <button class="act" type="button" data-copy="${esc(g.channel.address)}" title="Copy the PayPal address">Copy</button>
+            <button class="act" type="button" data-copy="${esc(sumOf(g.rows).toFixed(2))}" title="Copy the amount">Copy amount</button><br>${itemsOf(g)}
+            <label style="display:flex;gap:8px;align-items:center;margin-top:4px;cursor:pointer"><input type="checkbox" id="sepaPaypal${i}"> Paid via PayPal</label></div>`).join("")
+        : "") +
       (offPay.length ? `<p class="note" style="color:var(--bad, #d05050)">Not on To Pay anymore: ${esc(offPay.map((row) => row.item).join(", "))}. Refresh the list first.</p>` : "") +
       (returning.length ? `<label class="note" style="display:flex;gap:8px;align-items:center;cursor:pointer"><input type="checkbox" id="sepaPayAnyway"> Pay anyway: a return is still running for ${esc(returning.map((row) => `${row.item} (${row.return.number})`).join(", "))}</label>` : "") +
       `<label class="note" style="display:flex;gap:8px;align-items:center;margin-top:10px;cursor:pointer"><input type="checkbox" id="sepaMarkPaid" checked> Mark these units Paid now</label>`;
 
     $("actionError").textContent = "";
     $("actionConfirm").textContent = "Download file";
-    $("actionConfirm").disabled = !payable.length || offPay.length > 0;
+    $("actionConfirm").disabled = offPay.length > 0;
     $("actionDialog").showModal();
   }
 
   const sepaSource = () => document.querySelector('input[name="sepaSource"]:checked')?.value || "ing";
+  // Copy a PayPal address or amount from the Payment Export dialog.
+  $("actionInputs").addEventListener("click", (event) => {
+    const copy = event.target.closest("button[data-copy]");
+    if (!copy) return;
+    navigator.clipboard?.writeText(copy.dataset.copy).then(() => toast(`Copied: ${copy.dataset.copy}`), () => toast("Could not copy. Select the text instead."));
+  });
   $("actionInputs").addEventListener("change", (event) => {
     if (event.target.name === "sepaSource") {
       const mollie = sepaSource() === "mollie";
@@ -2411,7 +2432,7 @@
   });
 
   async function submitSepaExport() {
-    const { groups } = pending.sepa;
+    const { groups, paypal = [], missing = [] } = pending.sepa;
     const bulkCode = (i) => ($(`sepaBulk${i}`)?.checked ? ($(`sepaCode${i}`)?.value || "").trim().toUpperCase() : "");
     const payments = [];
     groups.forEach((g, i) => {
@@ -2420,9 +2441,58 @@
       else for (const row of g.rows) payments.push({ ids: [row.id] });
     });
     const markPaid = $("sepaMarkPaid").checked;
+    const filled = missing.map((g, i) => ({ g, iban: ($(`sepaIban${i}`)?.value || "").trim() })).filter((x) => x.iban);
+    const paidPaypal = paypal.filter((g, i) => $(`sepaPaypal${i}`)?.checked);
+
+    if (!payments.length && !filled.length && !paidPaypal.length) {
+      $("actionError").textContent = "Nothing to pay: fill in an IBAN or tick a PayPal payment.";
+      return;
+    }
 
     $("actionConfirm").disabled = true;
     $("actionError").textContent = "";
+
+    // IBANs filled in: kept on the seller first, then paid by bank with the rest.
+    for (const { g, iban } of filled) {
+      try {
+        if (!g.sellerKey) throw new Error("this unit has no seller record");
+        const saved = await api("/api/admin/payouts/seller-iban", { method: "POST", body: JSON.stringify({ seller_record_id: g.sellerKey, iban }) });
+        g.iban = saved.iban;
+        for (const row of g.rows) payments.push({ ids: [row.id] });
+        groups.push(g);
+        missing.splice(missing.indexOf(g), 1, { ...g, rows: [] });
+      } catch (err) {
+        $("actionError").textContent = `${g.seller.name}: ${err.message}`;
+        $("actionConfirm").disabled = false;
+        return;
+      }
+    }
+
+    // PayPal: marked Paid after the bank part went through, one seller at a time.
+    const markPaypal = async () => {
+      const done = [];
+      const failed = [];
+      for (const g of paidPaypal) {
+        try {
+          await api("/api/admin/payouts/mark-paid", { method: "POST", body: JSON.stringify({ ids: g.rows.map((row) => row.id), note: "PayPal", pay_anyway: Boolean($("sepaPayAnyway")?.checked) }) });
+          const m = MONEY.payouts;
+          for (const row of g.rows) m.picked.delete(m.rowKey(row));
+          done.push(g.seller.name);
+        } catch (err) {
+          failed.push(`${g.seller.name}: ${err.message}`);
+        }
+      }
+      return (done.length ? ` PayPal marked Paid: ${done.join(", ")}.` : "") + (failed.length ? ` PayPal not marked: ${failed.join("; ")}.` : "");
+    };
+    if (!payments.length) {
+      const note = await markPaypal();
+      pending = null;
+      $("actionDialog").close();
+      toast(note.trim());
+      loadList({ fresh: true });
+      return;
+    }
+
     if (sepaSource() === "mollie") {
       try {
         const result = await api("/api/admin/payouts/mollie-pay", {
@@ -2437,10 +2507,11 @@
         const m = MONEY.payouts;
         for (const g of groups) for (const row of g.rows) if (!failedItems.has(row.item)) m.picked.delete(m.rowKey(row));
 
+        const paypalNote = await markPaypal();
         pending = null;
         $("actionDialog").close();
-        toast(result.message);
-        if (markPaid) loadList({ fresh: true });
+        toast(result.message + paypalNote);
+        if (markPaid || paypalNote) loadList({ fresh: true });
         else { drawMoneyRows("payouts"); drawSelection("payouts"); }
       } catch (err) {
         $("actionError").textContent = err.message;
@@ -2467,10 +2538,11 @@
       const m = MONEY.payouts;
       for (const g of groups) for (const row of g.rows) m.picked.delete(m.rowKey(row));
 
+      const paypalNote = await markPaypal();
       pending = null;
       $("actionDialog").close();
-      toast(result.message);
-      if (markPaid) loadList({ fresh: true });
+      toast(result.message + paypalNote);
+      if (markPaid || paypalNote) loadList({ fresh: true });
       else { drawMoneyRows("payouts"); drawSelection("payouts"); }
     } catch (err) {
       $("actionError").textContent = err.message;
