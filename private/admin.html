@@ -1819,7 +1819,7 @@
     const m = MONEY[kind];
     const needle = state.q.toLowerCase();
 
-    const matched = allRows(m).filter((row) => {
+    let matched = allRows(m).filter((row) => {
       if (kind === "payments") {
         if (state.stores.length && (state.storeMode === "exclude" ? state.stores.includes(row.store) : !state.stores.includes(row.store))) return false;
         if (state.kind !== "all" && row.source !== state.kind) return false;
@@ -1855,6 +1855,9 @@
     if (kind === "payouts") {
       const today = amsterdamToday();
       buckets = { overdue: { n: 0, total: 0 }, today: { n: 0, total: 0 }, week: { n: 0, total: 0 }, later: { n: 0, total: 0 }, nodate: { n: 0, total: 0 }, undelivered: { n: 0, total: 0 } };
+      // PCS units (partner consignment stock) are not paid the normal way:
+      // not on the Payment Schedule, only in the per-seller view (Dario, 04-12-2026).
+      if (state.payoutLayout !== "seller") matched = matched.filter((row) => !/^PCS-/i.test(String(row.item || "")));
       for (const row of matched) {
         row.bucket = dueBucket(row, today);
         buckets[row.bucket].n += 1;
