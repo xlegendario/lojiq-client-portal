@@ -31,9 +31,21 @@ export function mollieBusinessConfigured(env = process.env) {
   return Boolean(text(env.MOLLIE_BUSINESS_TOKEN));
 }
 
-function signingKey(env) {
-  const pem = text(env.MOLLIE_SIGNING_KEY).replace(/\\n/g, "\n");
-  return pem ? crypto.createPrivateKey(pem) : null;
+/**
+ * The private key, however it was pasted into the env: a PEM with real or
+ * written-out newlines, one line with spaces, quotes around it, or only the
+ * base64. Never throws: a key that cannot be read is an error on the first
+ * Mollie call, not a server that will not start (04-12-2026).
+ */
+export function readSigningKey(value) {
+  const raw = text(value).replace(/^["']|["']$/g, "").replace(/\\r|\\n/g, "\n");
+  if (!raw) return { key: null, error: "" };
+  const body = raw.replace(/-----(BEGIN|END)[A-Z ]*-----/g, "").replace(/\s+/g, "");
+  try {
+    return { key: crypto.createPrivateKey({ key: Buffer.from(body, "base64"), format: "der", type: "pkcs8" }), error: "" };
+  } catch (err) {
+    return { key: null, error: `MOLLIE_SIGNING_KEY cannot be read (${err.message}). Paste the whole private key PEM again.` };
+  }
 }
 
 /** method \n path \n sorted query \n signed-at \n idempotency key \n sha256(body), signed with Ed25519. */
@@ -49,11 +61,12 @@ export function signaturePayload({ method, url, signedAt, idempotencyKey = "", b
 
 export function createMollieBusiness({ env = process.env, fetchImpl = fetch, now = () => new Date() } = {}) {
   const token = text(env.MOLLIE_BUSINESS_TOKEN);
-  const key = signingKey(env);
+  const { key, error: keyError } = readSigningKey(env.MOLLIE_SIGNING_KEY);
   let account = null;
 
   async function call(method, path, { body, idempotencyKey } = {}) {
     if (!token) throw new MollieBusinessError("Mollie is not set up: MOLLIE_BUSINESS_TOKEN is missing on the server.", 503);
+    if (keyError) throw new MollieBusinessError(keyError, 503);
     const url = `${BASE}${path}`;
     const raw = body === undefined ? "" : JSON.stringify(body);
     const headers = { Authorization: `Bearer ${token}`, Accept: "application/json" };
