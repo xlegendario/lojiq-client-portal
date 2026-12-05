@@ -173,12 +173,35 @@ export function createDeliveryLookup({ db }) {
       for (const row of rows || []) out.set(row.reference, { delivered_at: row.delivered_at, source: row.source });
     }
 
+    const saleIds = [];
     for (let i = 0; i < deals.length; i += 150) {
       const numbers = deals.slice(i, i + 150).map((ref) => Number(ref.replace(/\D/g, ""))).join(",");
-      const rows = await db.get(`external_sales?select=deal_number,delivered_at&delivered_at=not.is.null&deal_number=in.(${numbers})`);
+      const rows = await db.get(`external_sales?select=id,deal_number,delivered_at&deal_number=in.(${numbers})`);
       for (const row of rows || []) {
-        out.set(`EXTD-${String(row.deal_number).padStart(6, "0")}`, { delivered_at: row.delivered_at, source: "external_sales" });
+        saleIds.push(row.id);
+        if (row.delivered_at) out.set(`EXTD-${String(row.deal_number).padStart(6, "0")}`, { delivered_at: row.delivered_at, source: "external_sales" });
       }
+    }
+
+    // A deal can ship in several parcels (05-12-2026): each pair is delivered
+    // when its own shipment is, not when the deal's last parcel is. Keyed
+    // unit:<Inventory Units record id>.
+    const pairs = [];
+    for (let i = 0; i < saleIds.length; i += 100) {
+      const ids = saleIds.slice(i, i + 100).join(",");
+      const rows = await db.get(`external_sale_pairs?select=inventory_unit_record_id,shipment_id&shipment_id=not.is.null&sale_id=in.(${ids})`);
+      pairs.push(...(rows || []).filter((row) => row.inventory_unit_record_id));
+    }
+    const shipmentIds = [...new Set(pairs.map((row) => row.shipment_id))];
+    const shipped = new Map();
+    for (let i = 0; i < shipmentIds.length; i += 100) {
+      const ids = shipmentIds.slice(i, i + 100).join(",");
+      const rows = await db.get(`shipments?select=id,delivered_at&delivered_at=not.is.null&id=in.(${ids})`);
+      for (const row of rows || []) shipped.set(row.id, row.delivered_at);
+    }
+    for (const pair of pairs) {
+      const at = shipped.get(pair.shipment_id);
+      if (at) out.set(`unit:${pair.inventory_unit_record_id}`, { delivered_at: at, source: "shipment" });
     }
 
     return out;

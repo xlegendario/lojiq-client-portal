@@ -267,7 +267,8 @@ export async function loadPayouts(airtable, { shipping = "all", type = "", searc
 
   for (const row of allRows) {
     // The ticket's own delivery; the linked sale's when the ticket has none.
-    const found = deliveries.get(row.reference_id) || deliveries.get(row.linked_id) || null;
+    // An External Sales pair's own parcel goes before the deal's date.
+    const found = deliveries.get(`unit:${row.id}`) || deliveries.get(row.reference_id) || deliveries.get(row.linked_id) || null;
     row.delivered = found ? amsterdamDay(found.delivered_at) : "";
     row.delivered_source = found ? found.source : "";
     row.term_days = row.delivered ? termFor(row.delivered, history, workingDays) : null;

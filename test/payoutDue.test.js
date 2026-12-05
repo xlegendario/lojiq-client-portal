@@ -34,14 +34,23 @@ test("payout due: delivery lookup reads orders/WTBs and External Sales deals", a
     async get(path) {
       asked.push(path);
       if (path.startsWith("shipment_deliveries")) return [{ reference: "ORD-030001", delivered_at: "2026-11-02T10:00:00Z", source: "aftership" }];
-      if (path.startsWith("external_sales")) return [{ deal_number: 187, delivered_at: "2026-11-27T08:59:00Z" }];
+      if (path.startsWith("external_sales?")) return [{ id: "sale-1", deal_number: 187, delivered_at: "2026-11-27T08:59:00Z" }];
+      if (path.startsWith("external_sale_pairs")) return [
+        { inventory_unit_record_id: "recEARLY", shipment_id: "ship-a" },
+        { inventory_unit_record_id: "recLATE", shipment_id: "ship-b" }
+      ];
+      if (path.startsWith("shipments")) return [{ id: "ship-a", delivered_at: "2026-11-19T10:03:00Z" }];
       return [];
     }
   };
   const found = await createDeliveryLookup({ db })(["ORD-030001", "MWTB-000400", "EXTD-000187", "", "ORD-030001"]);
   assert.equal(found.get("ORD-030001").source, "aftership");
   assert.equal(found.get("EXTD-000187").source, "external_sales");
-  assert.equal(asked.length, 2);
+  // A pair in its own, earlier parcel keeps its own day; one still on its way has none.
+  assert.equal(found.get("unit:recEARLY").delivered_at, "2026-11-19T10:03:00Z");
+  assert.equal(found.has("unit:recLATE"), false);
+  assert.match(asked[2], /sale_id=in\.\(sale-1\)/);
+  assert.equal(asked.length, 4);
   assert.match(decodeURIComponent(asked[0]), /in\.\("ORD-030001","MWTB-000400"\)/);
   assert.match(asked[1], /deal_number=in\.\(187\)/);
 });
