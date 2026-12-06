@@ -746,14 +746,15 @@
     if (add.view === "trending" && item.rank) sub.push("#" + item.rank);
     sub.push(esc(item.sku));
     /*
-      The push makes a page for stock that ships in 48h, and for 3-5 day
-      stock only in a store with a Partner location (consignmentRun):
-      anything else waits until such a pair comes in.
+      Every added product gets its page within minutes (consignmentRun).
+      Stocked with what ships in 48h, and with 3-5 day stock only in a
+      store with a Partner location; anything else is on the page at the
+      autopricing price, sold out until such a pair comes in.
     */
     if (queued(item)) {
       sub.push('<span class="queued">' + (item.choice_status === "done" ? "Added"
         : canMake(item) ? "Queued — in your shop within a few minutes"
-        : "Queued — created once we hold a pair that ships in 48h") + "</span>");
+        : "Queued — in your shop within a few minutes, sold out until we hold a pair that ships in 48h") + "</span>");
     }
     else if (item.estimate) sub.push('<span class="flag">We source it</span>');
     else if (item.is_new) sub.push('<span class="flag">New at Lojiq</span>');
@@ -991,7 +992,7 @@
       say(skus.length + (skus.length === 1 ? " product" : " products") + " queued. " +
         (photos === "own" ? "Created as draft without photos, " : "Created with Lojiq photos, ") +
         "in your shop within a few minutes." +
-        (waiting ? " " + waiting + " without 48h stock wait until we hold a pair that ships in 48h." : ""));
+        (waiting ? " " + waiting + " without 48h stock show as sold out until we hold a pair that ships in 48h." : ""));
       add.sel.clear();
       await loadAdd();
     } catch (err) {
