@@ -209,23 +209,36 @@
   .dim { color: var(--muted); }
   .cb { display: flex; }
   .cb input, .grow input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--primary); margin: 0; cursor: pointer; }
-  .drawer { position: fixed; top: 0; right: 0; bottom: 0; width: min(420px, 100%); background: var(--panel); border-left: 1px solid var(--border); padding: 18px; overflow-y: auto; z-index: 20; box-shadow: -16px 0 40px rgba(0,0,0,0.45); }
+  .drawer { position: fixed; top: 0; right: 0; bottom: 0; width: min(560px, 100%); background: var(--panel); border-left: 1px solid var(--border); padding: 18px; overflow-y: auto; z-index: 20; box-shadow: -16px 0 40px rgba(0,0,0,0.45); }
   .drawer-head { display: flex; gap: 10px; align-items: flex-start; justify-content: space-between; margin-bottom: 12px; }
   .drawer img { width: 100%; max-height: 220px; object-fit: contain; background: #EDEDED; border-radius: 10px; margin-bottom: 12px; }
   .drawer .lead2 { color: #B9B9C2; font-size: 13px; margin: 0 0 8px; }
   .drawer table td, .drawer table th { padding: 6px 8px 6px 0; border-bottom: 1px solid #1F1F24; }
   .selbar { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); width: min(640px, calc(100% - 32px)); display: flex; flex-wrap: wrap; gap: 10px; align-items: center; background: var(--panel-2); border: 1px solid #3A3A42; border-radius: 13px; padding: 11px 13px; box-shadow: 0 12px 40px rgba(0,0,0,0.5); z-index: 15; }
   .selbar strong { flex: 1 1 200px; font-size: 13.5px; }
-  @media (min-width: 900px) { .drawer-open .selbar { left: calc((100% - 420px) / 2); width: min(600px, calc(100% - 460px)); } }
+  @media (min-width: 1000px) { .drawer-open .selbar { left: calc((100% - 560px) / 2); width: min(600px, calc(100% - 600px)); } }
   .grow.mgrid { grid-template-columns: 24px 40px minmax(0, 1fr) 84px 132px 120px 150px; }
   .gitem.mgrid { cursor: pointer; }
   .gitem.draft .name { color: var(--muted); }
-  .pmode { height: 30px; padding: 0 8px; font-size: 13px; width: 100%; }
   .mstatus { display: flex; gap: 4px; flex-wrap: wrap; }
-  .dmodes { margin: 0 0 10px; }
+  .dtoggle { margin: 0 0 8px; }
+  .dtoggle .switch { font-weight: 600; }
+  .switch.mixed .knob { background: #6B5420; }
+  .switch.mixed .knob::after { transform: translateX(7px); }
+  .switch.mini .knob { width: 28px; height: 16px; flex-basis: 28px; }
+  .switch.mini .knob::after { width: 10px; height: 10px; }
+  .switch.mini input:checked + .knob::after { transform: translateX(12px); }
+  .pcell { display: flex; gap: 6px; align-items: center; justify-content: flex-end; }
+  .amount.lojiq { border-color: rgba(47, 128, 237, 0.45); color: var(--primary-soft); }
+  .sizebar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; min-height: 44px; padding: 6px 10px; margin: 4px 0 8px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel-2); font-size: 13px; }
+  .sizebar .select, .sizebar .btn, .sizebar .input { height: 30px; }
+  .drawer th.pick, .drawer td.pick { width: 22px; padding-right: 4px; }
+  .drawer td.pick input, .drawer th.pick input { width: 15px; height: 15px; accent-color: var(--primary); margin: 0; cursor: pointer; }
   .dactions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--border); }
   .dactions .hint { color: var(--muted); font-size: 12.5px; flex: 1 1 100%; }
-  .drawer .amount { width: 96px; height: 30px; }
+  .drawer .amount { width: 82px; height: 30px; padding: 0 8px; }
+  .drawer table td, .drawer table th { padding-right: 6px; }
+  .drawer th { font-size: 10.5px; }
   #mine-selbar .select { height: 34px; }
   #mine-selbar { width: min(780px, calc(100% - 32px)); }
   #mine-selbar strong { flex: 1 1 140px; }
@@ -285,7 +298,7 @@
           <span></span>
           <span>Product <span class="dim" id="count-mine"></span></span>
           <span class="num">Lojiq Stock</span>
-          <span>Prices</span>
+          <span>Lojiq pricing</span>
           <span class="num">Selling price from</span>
           <span>Status</span>
         </div>
@@ -548,9 +561,9 @@
    * priced. Opening a product shows its sizes in the side panel; clicking
    * the next row (or the arrow keys) moves the panel along.
    */
-  const mine = { open: null, sel: new Map(), sizes: new Map(), flags: {} };
+  const mine = { open: null, sel: new Map(), sizes: new Map(), flags: {}, pick: new Set(), groups: null, variants: [] };
 
-  const MODE_LABEL = { lojiq: "Lojiq", custom: "Custom", autopricing: "Autopricing", shopify: "In Shopify", mixed: "Mixed" };
+  const MODE_LABEL = { lojiq: "Lojiq pricing on", custom: "Lojiq pricing off", autopricing: "Autopricing on", shopify: "Autopricing off", mixed: "Mixed" };
 
   // The price modes this store can pick, in the order they are offered.
   function modeChoices() {
@@ -559,16 +572,27 @@
     return list;
   }
 
-  function modeSelect(item) {
-    const choices = modeChoices();
-    const current = item.price_mode || choices[0];
+  /*
+   * Lojiq pricing for the whole product, as a switch: on = every size with
+   * Lojiq Stock gets our price, off = the store's own prices stay. Half way
+   * ("Mixed") when some sizes are one and some the other.
+   */
+  function modeToggle(item, label) {
+    const mode = item.price_mode;
+    if (mode === "autopricing") return '<span class="pill live">Autopricing</span>';
+    if (!mine.flags.price_sync) return '<span class="dim">Your prices</span>';
+    const on = mode === "lojiq", mixed = mode === "mixed";
+    return '<label class="switch' + (mixed ? " mixed" : "") + '" title="On: sizes with Lojiq Stock sell at our price. Off: your own prices stay.">' +
+      '<input type="checkbox" data-ptoggle' + (on ? " checked" : "") + ' aria-label="Lojiq pricing for ' + esc(item.name || item.sku) + '">' +
+      '<span class="knob"></span>' + (label ? esc(label) + (mixed ? ' <span class="dim">· mixed</span>' : "") : mixed ? "Mixed" : on ? "On" : "Off") + "</label>";
+  }
 
-    if (choices.length === 1 && current === choices[0]) return '<span class="dim">' + esc(MODE_LABEL[current]) + "</span>";
-
-    return '<select class="select pmode" data-pmode aria-label="Pricing for ' + esc(item.name || item.sku) + '">' +
-      (choices.includes(current) ? "" : '<option value="' + esc(current) + '" selected disabled>' + esc(MODE_LABEL[current] || current) + "</option>") +
-      choices.map((m) => '<option value="' + m + '"' + (m === current ? " selected" : "") + ">" + MODE_LABEL[m] + "</option>").join("") +
-      "</select>";
+  // The product's mode from its sizes: only sizes we put a price on count.
+  function modeFromSizes(sizes) {
+    const priced = sizes.filter((s) => s.our_price !== null);
+    if (!priced.length) return "lojiq";
+    const on = priced.filter((s) => s.mode === "auto").length;
+    return on === priced.length ? "lojiq" : on === 0 ? "custom" : "mixed";
   }
 
   function mineStatus(item) {
@@ -591,7 +615,7 @@
         '<div style="min-width:0"><button class="name" type="button" data-open>' + esc(item.name || item.sku || "Untitled") + "</button>" +
           '<div class="sub">' + esc(item.sku || "no style code") + "</div></div>" +
         '<span class="num">' + (ours ? ours + ' <span class="dim">of ' + item.sizes + "</span>" : '<span class="dim">—</span>') + "</span>" +
-        "<span>" + modeSelect(item) + "</span>" +
+        "<span>" + modeToggle(item) + "</span>" +
         '<span class="num">' + (item.price_low > 0 ? euro(item.price_low) : '<span class="dim">—</span>') + "</span>" +
         '<span class="mstatus">' + mineStatus(item) + "</span>" +
       "</div>"
@@ -634,6 +658,7 @@
     if (!n) return;
 
     $("mine-sel-label").textContent = n + (n === 1 ? " product" : " products") + " selected";
+    $("mine-setmode").hidden = modeChoices().length < 2;
     $("mine-setmode").innerHTML = '<option value="">Set pricing…</option>' +
       modeChoices().map((m) => '<option value="' + m + '">' + MODE_LABEL[m] + "</option>").join("");
   }
@@ -672,14 +697,6 @@
     }
   }
 
-  const MODE_TEXT = {
-    lojiq: "Sizes with Lojiq Stock sell at our price. On the other sizes your own price stays.",
-    custom: "Your prices stay on every size, and Lojiq never changes them. Change a price below: it reaches your shop within half an hour.",
-    autopricing: "Autopricing sets every size from the market plus your margins, on its next run.",
-    shopify: "Your prices are set in Shopify and Lojiq never changes them.",
-    mixed: "Some sizes follow Lojiq pricing, some keep your own price. Pick one for the whole product, or change a size below."
-  };
-
   function mineItem(key) {
     return state.mine.items.find((row) => String(row.shopify_product_id) === key);
   }
@@ -698,46 +715,153 @@
       '<button class="btn danger" type="button" data-choose="deactivated">Set to draft</button></div>';
   }
 
+  /*
+   * The side panel: per size what is in Lojiq Stock, what the store pays us
+   * and what it sells for. A store with two variants per size (UNION:
+   * Express and Standard) gets a price column per variant, not every size
+   * twice. On a variant we price, a small switch says whether Lojiq sets its
+   * price; switched off, the store types its own.
+   */
+  // Price several sizes at once: shown while sizes are ticked.
+  function sizeBar() {
+    const n = mine.pick.size;
+    if (!n) return '<div class="sizebar dim" id="sizebar">Tick sizes to give them one price at once.</div>';
+    const which = mine.variants.length > 1
+      ? '<select class="select" data-svariant aria-label="Which variant">' +
+          '<option value="*">' + mine.variants.map((v) => esc(v || "Selling price")).join(" + ") + "</option>" +
+          mine.variants.map((v) => '<option value="' + esc(v) + '">' + esc(v || "Selling price") + " only</option>").join("") +
+        "</select>"
+      : "";
+    return '<div class="sizebar" id="sizebar"><strong>' + n + (n === 1 ? " size" : " sizes") + "</strong>" + which +
+      '<input class="input amount" type="number" step="0.01" min="1" placeholder="Price" data-sprice aria-label="Price for the selected sizes">' +
+      '<button class="btn primary" type="button" data-sset>Set price</button>' +
+      '<button class="btn" type="button" data-slojiq>Lojiq price</button></div>';
+  }
+
+  // The listings behind the ticked sizes, for the chosen variant(s).
+  function pickedRows() {
+    const which = document.querySelector("#drawer-body [data-svariant]")?.value || "*";
+    const rows = [];
+    for (const size of mine.pick) {
+      const g = mine.groups?.get(size);
+      if (!g) continue;
+      for (const [v, row] of g.cells) if (which === "*" || which === v) rows.push(row);
+    }
+    return rows;
+  }
+
+  async function applyToPicked(mode, price) {
+    const rows = pickedRows().filter((r) => mode !== "auto" || r.our_price !== null);
+    if (!rows.length) { say(mode === "auto" ? "None of these sizes has Lojiq Stock." : "No sizes selected."); return; }
+    let done = 0;
+    const sizes = new Set();
+    for (const row of rows) {
+      try {
+        await api("/api/listings/price", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id: Number(row.id), mode, price })
+        });
+        row.mode = mode;
+        row.custom_price = mode === "custom" ? price : null;
+        sizes.add(row.size);
+        done += 1;
+      } catch (err) {
+        say(err.message === "LOGIN" ? "Please log in again first." : err.message);
+        break;
+      }
+    }
+    if (done) {
+      mine.pick.clear();
+      say(sizes.size + (sizes.size === 1 ? " size" : " sizes") + (mode === "custom" ? " on " + euro(price) : " back on Lojiq pricing") + ". Your shop has it within half an hour.");
+    }
+    refreshMode(true);
+  }
+
   function paintMineDrawer() {
     const key = mine.open;
     const item = key && mineItem(key);
     if (!item) return;
 
     const picture = item.picture_url ? '<img src="' + esc(item.picture_url) + '" alt="">' : "";
-    const mode = item.price_mode || modeChoices()[0];
-    const choices = modeChoices();
-    const modes = choices.length > 1 || !choices.includes(mode)
-      ? '<div class="segbox dmodes" role="group" aria-label="Pricing">' +
-          choices.map((m) => '<button class="seg" type="button" data-setmode="' + m + '" aria-pressed="' + (m === mode) + '">' + MODE_LABEL[m] + "</button>").join("") +
-        "</div>"
-      : "";
-
+    const mode = item.price_mode;
+    const priced = mine.flags.price_sync && mode !== "autopricing";
     const sizes = mine.sizes.get(key);
-    const editable = mine.flags.price_sync && (mode === "custom" || mode === "mixed");
-    let table;
 
+    const head = priced
+      ? '<div class="dtoggle">' + modeToggle(item, "Lojiq pricing") + "</div>" +
+        '<p class="lead2"><strong>On</strong>: a size with Lojiq Stock sells at our price, from your margins. ' +
+        "<strong>Off</strong>: your own price stays. Typing a price makes that size yours; tick sizes to price several at once.</p>"
+      : '<p class="lead2">' + (mode === "autopricing"
+          ? "Autopricing sets every size from the market plus your margins. Switch it off in the Autopricing tab."
+          : "Your prices are set in Shopify; Lojiq never changes them.") + "</p>";
+
+    let table;
     if (!sizes) table = '<p class="loading">Loading&hellip;</p>';
     else if (sizes.error) table = problemHtml(sizes.error);
     else if (!sizes.length) table = '<p class="loading">No active sizes.</p>';
     else {
-      table = "<table><thead><tr><th>Size</th><th>Lojiq Stock</th><th class=\"num\">Lojiq price</th><th class=\"num\">Selling price</th></tr></thead><tbody>" +
-        [...sizes].sort(bySize).map((s) => {
-          const lojiqPriced = mine.flags.price_sync && s.mode === "auto" && s.our_price !== null && mode !== "autopricing";
-          const shown = s.mode === "custom" && s.custom_price ? s.custom_price : s.store_price;
-          const price = editable
-            ? '<input class="input amount" type="number" step="0.01" min="1" data-id="' + s.id + '" data-was="' + esc(shown ?? "") + '" value="' + esc(shown ?? "") + '" aria-label="Selling price ' + esc(s.label || s.size) + '">'
-            : euro(shown) + (lojiqPriced ? '<div class="sub">set by Lojiq</div>' : "");
-          return "<tr><td class=\"sizecell\">" + esc(s.label || s.size) + "</td>" +
-            "<td>" + (s.our_stock ? s.our_stock + (s.our_stock === 1 ? " pair" : " pairs") : '<span class="dim">—</span>') + "</td>" +
-            '<td class="num">' + (s.our_stock && s.lojiq_price ? euro(s.lojiq_price) : '<span class="dim">—</span>') + "</td>" +
-            '<td class="num">' + price + "</td></tr>";
-        }).join("") +
+      // One line per size; the variants of a size side by side.
+      const variantOf = (s) => { const at = String(s.label || "").indexOf(" / "); return at > 0 ? s.label.slice(at + 3) : ""; };
+      const groups = new Map();
+      const variants = [];
+      for (const s of sizes) {
+        const v = variantOf(s);
+        if (!variants.includes(v)) variants.push(v);
+        const g = groups.get(s.size) || { size: s.size, our_stock: 0, lojiq_price: null, cells: new Map() };
+        g.our_stock = Math.max(g.our_stock, s.our_stock || 0);
+        if (s.lojiq_price) g.lojiq_price = s.lojiq_price;
+        g.cells.set(v, s);
+        groups.set(s.size, g);
+      }
+      variants.sort((x, y) => (x === "Express" ? -1 : y === "Express" ? 1 : 0));
+      // A size with one variant and no name for it goes in the first column, not a column of its own.
+      if (variants.length > 1 && variants.includes("")) {
+        variants.splice(variants.indexOf(""), 1);
+        for (const g of groups.values()) {
+          const lone = g.cells.get("");
+          if (lone && !g.cells.has(variants[0])) g.cells.set(variants[0], lone);
+          g.cells.delete("");
+        }
+      }
+      mine.groups = groups;
+      mine.variants = variants;
+      const pickCell = (g) => priced ? '<td class="pick"><input type="checkbox" data-spick="' + esc(g.size) + '"' + (mine.pick.has(g.size) ? " checked" : "") + ' aria-label="Select size ' + esc(g.size) + '"></td>' : "";
+
+      const cell = (s, g) => {
+        if (!s) return '<td class="num"><span class="dim">—</span></td>';
+        const ours = priced && s.our_price !== null;
+        const lojiqOn = ours && s.mode === "auto";
+        const shown = lojiqOn ? s.our_price : s.mode === "custom" && s.custom_price ? s.custom_price : s.store_price;
+        // Always a field: typing a price makes the size Custom by itself.
+        const price = priced
+          ? '<input class="input amount' + (lojiqOn ? " lojiq" : "") + '" type="number" step="0.01" min="1" data-id="' + s.id + '" data-was="' + esc(shown ?? "") + '" value="' + esc(shown ?? "") + '" aria-label="Selling price ' + esc(s.label || s.size) + '">'
+          : euro(shown);
+        const knob = ours
+          ? '<label class="switch mini" title="Lojiq sets this price"><input type="checkbox" data-stoggle="' + s.id + '"' + (lojiqOn ? " checked" : "") + ' aria-label="Lojiq price for ' + esc(s.label || s.size) + '"><span class="knob"></span></label>'
+          : "";
+        const margin = ours && g.lojiq_price && Number(shown) > 0
+          ? '<div class="sub" title="Margin: selling price minus Lojiq price">' + (shown - g.lojiq_price >= 0 ? "+" : "") + euro(shown - g.lojiq_price) + "</div>"
+          : "";
+        return '<td class="num"><div class="pcell">' + knob + price + "</div>" + margin + "</td>";
+      };
+
+      const allPicked = groups.size > 0 && [...groups.keys()].every((k) => mine.pick.has(k));
+      table = sizeBar() + "<table><thead><tr>" +
+        (priced ? '<th class="pick"><input type="checkbox" data-spickall' + (allPicked ? " checked" : "") + ' aria-label="Select all sizes"></th>' : "") +
+        "<th>Size</th><th>Lojiq Stock</th><th class=\"num\">Lojiq price</th>" +
+        variants.map((v) => '<th class="num">' + esc(v || "Selling price") + "</th>").join("") + "</tr></thead><tbody>" +
+        [...groups.values()].sort(bySize).map((g) =>
+          "<tr>" + pickCell(g) + '<td class="sizecell">' + esc(g.size) + "</td>" +
+          "<td>" + (g.our_stock ? g.our_stock + (g.our_stock === 1 ? " pair" : " pairs") : '<span class="dim">—</span>') + "</td>" +
+          '<td class="num">' + (g.our_stock && g.lojiq_price ? euro(g.lojiq_price) : '<span class="dim">—</span>') + "</td>" +
+          variants.map((v) => cell(g.cells.get(v), g)).join("") + "</tr>"
+        ).join("") +
         "</tbody></table>";
     }
 
-    $("drawer-body").innerHTML = picture + modes +
-      '<p class="lead2">' + esc(MODE_TEXT[mode] || "") + "</p>" + table +
-      (sizes && sizes.length ? '<p class="note">Lojiq price = what you pay Lojiq for the pair. Selling price = what it sells for in your shop.</p>' : "") +
+    $("drawer-body").innerHTML = picture + head + table +
+      (sizes && sizes.length ? '<p class="note">Lojiq price = what you pay Lojiq for the pair. Margin = selling price minus Lojiq price.</p>' : "") +
       mineActions(item);
   }
 
@@ -746,6 +870,7 @@
     if (!item) return;
     if (add.open) closeProduct();
 
+    if (mine.open !== key) mine.pick.clear();
     mine.open = key;
     document.body.classList.add("drawer-open");
     for (const row of document.querySelectorAll("#rows-mine .gitem")) row.classList.toggle("open", row.dataset.product === key);
@@ -812,6 +937,39 @@
     }
   }
 
+  // After a size changed: the product's switch in the table and the panel follow.
+  function refreshMode(repaint = true) {
+    const item = mineItem(mine.open);
+    const sizes = mine.sizes.get(mine.open);
+    if (item && Array.isArray(sizes) && item.price_mode !== "autopricing" && mine.flags.price_sync) {
+      item.price_mode = modeFromSizes(sizes);
+      drawMine();
+    }
+    if (repaint) paintMineDrawer();
+  }
+
+  async function setSizeLojiq(input) {
+    const row = (mine.sizes.get(mine.open) || []).find((s) => String(s.id) === input.dataset.stoggle);
+    if (!row) return;
+    const mode = input.checked ? "auto" : "own";
+    input.disabled = true;
+    try {
+      await api("/api/listings/price", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: Number(row.id), mode })
+      });
+      row.mode = mode;
+      row.custom_price = null;
+      say(mode === "auto" ? "Lojiq sets this price again, within half an hour." : "Your price stays on this size.");
+      refreshMode();
+    } catch (err) {
+      say(err.message === "LOGIN" ? "Please log in again first." : err.message);
+      input.checked = !input.checked;
+      input.disabled = false;
+    }
+  }
+
   async function saveSizePrice(input) {
     const price = Number(input.value);
     if (String(price) === String(Number(input.dataset.was))) return;
@@ -827,8 +985,11 @@
       input.dataset.was = String(price);
       const row = (mine.sizes.get(mine.open) || []).find((s) => String(s.id) === input.dataset.id);
       if (row) { row.mode = "custom"; row.custom_price = price; }
-      const item = mineItem(mine.open);
-      if (item && item.price_mode === "lojiq") { item.price_mode = "mixed"; drawMine(); }
+      // In place, so the store can tab on to the next size without losing its spot.
+      input.classList.remove("lojiq");
+      const knob = input.closest(".pcell")?.querySelector("[data-stoggle]");
+      if (knob) knob.checked = false;
+      refreshMode(false);
       say("Saved. Your shop has it within half an hour.");
     } catch (err) {
       say(err.message === "LOGIN" ? "Please log in again first." : err.message);
@@ -1362,7 +1523,7 @@
     if (event.target.closest('[data-more="mine"]')) return loadMine(true);
 
     const row = event.target.closest(".gitem");
-    if (!row || event.target.closest("[data-pick], [data-pmode], .cb")) return;
+    if (!row || event.target.closest("[data-pick], .switch, .cb")) return;
 
     openMine(row.dataset.product);
   });
@@ -1382,10 +1543,10 @@
       return;
     }
 
-    const select = event.target.closest("[data-pmode]");
-    if (select) {
-      select.disabled = true;
-      await setPriceMode([item], select.value);
+    const toggle = event.target.closest("[data-ptoggle]");
+    if (toggle) {
+      toggle.disabled = true;
+      await setPriceMode([item], toggle.checked ? "lojiq" : "custom");
       drawMine();
       if (mine.open === row.dataset.product) openMine(mine.open);
     }
@@ -1405,12 +1566,15 @@
     const item = mineItem(mine.open);
     if (!item) return;
 
-    const set = event.target.closest("[data-setmode]");
-    if (set && set.getAttribute("aria-pressed") !== "true") {
-      set.disabled = true;
-      await setPriceMode([item], set.dataset.setmode);
-      drawMine();
-      return openMine(mine.open);
+    if (event.target.closest("[data-sset]")) {
+      const price = Number(document.querySelector("#drawer-body [data-sprice]")?.value);
+      if (!(price > 0)) { say("What should these sizes cost?"); document.querySelector("#drawer-body [data-sprice]")?.focus(); return; }
+      event.target.disabled = true;
+      return applyToPicked("custom", Math.round(price * 100) / 100);
+    }
+    if (event.target.closest("[data-slojiq]")) {
+      event.target.disabled = true;
+      return applyToPicked("auto");
     }
 
     const button = event.target.closest("[data-choose]");
@@ -1426,13 +1590,45 @@
     }
   });
 
-  $("drawer-body").addEventListener("change", (event) => {
+  $("drawer-body").addEventListener("change", async (event) => {
+    if (!mine.open) return;
+    const item = mineItem(mine.open);
+
+    const whole = event.target.closest("[data-ptoggle]");
+    if (whole && item) {
+      whole.disabled = true;
+      await setPriceMode([item], whole.checked ? "lojiq" : "custom");
+      drawMine();
+      return openMine(mine.open);
+    }
+
+    const one = event.target.closest("[data-stoggle]");
+    if (one) return setSizeLojiq(one);
+
+    const pick = event.target.closest("[data-spick]");
+    if (pick) {
+      if (pick.checked) mine.pick.add(pick.dataset.spick); else mine.pick.delete(pick.dataset.spick);
+      // Only the bar changes, so nothing moves under the next click.
+      $("sizebar").outerHTML = sizeBar();
+      const all = document.querySelector("#drawer-body [data-spickall]");
+      if (all) all.checked = mine.groups.size > 0 && [...mine.groups.keys()].every((k) => mine.pick.has(k));
+      return;
+    }
+    if (event.target.closest("[data-spickall]")) {
+      if (event.target.checked) for (const k of mine.groups?.keys() || []) mine.pick.add(k); else mine.pick.clear();
+      $("sizebar").outerHTML = sizeBar();
+      for (const box of document.querySelectorAll("#drawer-body [data-spick]")) box.checked = event.target.checked;
+      return;
+    }
+    if (event.target.closest("[data-sprice], [data-svariant]")) return;
+
     const input = event.target.closest("input[data-id]");
-    if (input && mine.open) saveSizePrice(input);
+    if (input) saveSizePrice(input);
   });
 
   $("drawer-body").addEventListener("keydown", (event) => {
     if (event.key === "Enter" && event.target.closest("input[data-id]")) event.target.blur();
+    if (event.key === "Enter" && event.target.closest("[data-sprice]")) document.querySelector("#drawer-body [data-sset]")?.click();
   });
 
   $("mine-clear").addEventListener("click", () => { mine.sel.clear(); drawMine(); });
