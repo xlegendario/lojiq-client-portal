@@ -747,6 +747,22 @@
       '<button class="btn" type="button" data-slojiq>Lojiq price</button></div>';
   }
 
+  /*
+    Standard is only its own price while it is cheaper than an Express that
+    can be bought. Otherwise it follows Express (the sync caps it there) and
+    only Express can be changed - Dario, 06-12-2026. Returns the price it
+    follows, or null when Standard is free.
+  */
+  const priceOf = (row) => (row.mode === "custom" && row.custom_price ? row.custom_price : row.store_price);
+  function standardLocked(g) {
+    const express = g.cells.get("Express");
+    const standard = g.cells.get("Standard");
+    if (!express || !standard) return null;
+    const forSale = express.available === true || (express.available == null && express.our_price !== null);
+    if (!forSale || !(Number(priceOf(express)) > 0)) return null;
+    return Number(priceOf(standard)) >= Number(priceOf(express)) ? Number(priceOf(express)) : null;
+  }
+
   // The listings behind the ticked sizes, for the chosen variant(s).
   function pickedRows() {
     const which = document.querySelector("#drawer-body [data-svariant]")?.value || "*";
@@ -754,7 +770,10 @@
     for (const size of mine.pick) {
       const g = mine.groups?.get(size);
       if (!g) continue;
-      for (const [v, row] of g.cells) if (which === "*" || which === v) rows.push(row);
+      for (const [v, row] of g.cells) {
+        if (v === "Standard" && standardLocked(g)) continue;
+        if (which === "*" || which === v) rows.push(row);
+      }
     }
     return rows;
   }
@@ -840,6 +859,11 @@
 
       const cell = (s, g, variant) => {
         if (!s) return '<td class="num vcell"><span class="dim">—</span></td>';
+        const locked = variant === "Standard" && standardLocked(g);
+        if (locked) {
+          return '<td class="num vcell"><span class="dim" title="Follows the Express price while Express is for sale: nobody picks the slower delivery at the same or a higher price.">' +
+            euro(locked) + "</span></td>";
+        }
         /*
           An Express variant without our pair on it cannot be bought: the sync
           keeps it sold out at a stand-in price (the dearest Standard), so the
