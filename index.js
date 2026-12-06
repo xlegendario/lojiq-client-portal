@@ -2200,13 +2200,10 @@ app.get("/api/catalogue/mine", async (req, res) => {
  *
  *   autopricing  the product is live in autopricing
  *   shopify      Price Sync is off: the price in Shopify is the store's
- *   lojiq        every size we price follows our stock price (mode auto)
- *   custom       every size we price keeps the store's own price
+ *   lojiq        every size on auto: a size gets our price while it carries
+ *                our stock, and keeps the store's price while it does not
+ *   custom       every size keeps the store's own price (own or custom)
  *   mixed        some of each - set per size in the side panel
- *
- * Only sizes we put a price on (shopify_price set) count: on the others the
- * store's own Shopify price stands whatever the mode says. A product with
- * none of those reads as lojiq, which is what it becomes once we hold it.
  */
 async function withPriceModes(merchantId, items, flags) {
   if (!items.length) return items;
@@ -2218,7 +2215,7 @@ async function withPriceModes(merchantId, items, flags) {
 
   const [rows, live] = await Promise.all([
     flags.price_sync && ids.length
-      ? readAllRows(`store_listings?select=shopify_product_id,price_mode&${forStore}&status=eq.active&shopify_price=not.is.null&shopify_product_id=in.(${inList(ids)})&order=id.asc`)
+      ? readAllRows(`store_listings?select=shopify_product_id,price_mode&${forStore}&status=eq.active&shopify_product_id=in.(${inList(ids)})&order=id.asc`)
       : [],
     skus.length
       ? supabaseCall(`autoprice_live?select=sku&${forStore}&sku=in.(${inList(skus)})`).catch(() => [])
@@ -2266,6 +2263,7 @@ app.post("/api/catalogue/price-mode", express.json({ limit: "50kb" }), async (re
 
     const mode = asText(req.body?.mode).toLowerCase();
     const skus = [...new Set((Array.isArray(req.body?.skus) ? req.body.skus : []).map(catalogueSku).filter(Boolean))].slice(0, 500);
+    const productIds = [...new Set((Array.isArray(req.body?.product_ids) ? req.body.product_ids : []).map(asText).filter((id) => /^\d+$/.test(id)))].slice(0, 500);
 
     if (!["lojiq", "custom", "autopricing", "shopify"].includes(mode)) {
       return res.status(400).json({ error: "mode is lojiq, custom, autopricing or shopify" });
@@ -2304,11 +2302,29 @@ app.post("/api/catalogue/price-mode", express.json({ limit: "50kb" }), async (re
       }
     }
 
-    // The sizes we price: auto for Lojiq pricing and autopricing, own for Custom.
+    /*
+      Every size of the product: auto for Lojiq pricing and autopricing, own
+      for Custom. All sizes, not only the ones carrying our stock now, so a
+      size that gets our stock later follows the switch too. Custom prices
+      are cleared either way: they are in the shop already.
+    */
     if (flags.price_sync && mode !== "shopify") {
       const sizeMode = mode === "custom" ? "own" : "auto";
-      for (const sku of skus) {
-        await supabaseRpc("store_shelf_set_price", { p_merchant: merchantId, p_sku: sku, p_id: null, p_mode: sizeMode, p_price: null });
+      const now = new Date().toISOString();
+
+      if (productIds.length) {
+        for (let i = 0; i < productIds.length; i += 100) {
+          const list = productIds.slice(i, i + 100).map((id) => `"${id}"`).join(",");
+          await supabaseCall(`store_listings?${forStore}&shopify_product_id=in.(${encodeURIComponent(list)})`, {
+            method: "PATCH",
+            headers: { Prefer: "return=minimal" },
+            body: JSON.stringify({ price_mode: sizeMode, custom_price: null, price_set_at: now, updated_at: now })
+          });
+        }
+      } else {
+        for (const sku of skus) {
+          await supabaseRpc("store_shelf_set_price", { p_merchant: merchantId, p_sku: sku, p_id: null, p_mode: sizeMode, p_price: null });
+        }
       }
     }
 
@@ -2715,6 +2731,7 @@ app.get("/api/catalogue/product", async (req, res) => {
     const [fields, ourStock] = await Promise.all([merchantFieldsFor(merchantId), catalogueStock().catch(() => [])]);
     const product = sku ? ourStock.find((p) => p.sku === sku) : null;
     const lojiqOf = new Map((product?.sizes || []).map((s) => [s.size, sizePrices(s, fields).lojiq]));
+    const deliveryOf = new Map((product?.sizes || []).map((s) => [s.size, s.fast ? "48h" : "3-5 days"]));
 
     const titles = new Map();
     if (doubled) {
@@ -2733,6 +2750,7 @@ app.get("/api/catalogue/product", async (req, res) => {
           size: asText(row.size),
           label: titles.get(asText(row.shopify_variant_id)) || asText(row.size),
           lojiq_price: lojiqOf.get(asText(row.size).trim()) ?? null,
+          delivery: deliveryOf.get(asText(row.size).trim()) || null,
           store_price: row.store_price === null ? null : Number(row.store_price),
           our_price: row.shopify_price === null ? null : Number(row.shopify_price),
           custom_price: row.custom_price === null ? null : Number(row.custom_price),
