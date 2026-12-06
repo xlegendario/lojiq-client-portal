@@ -282,6 +282,13 @@
             <option value="own">My own photos (draft)</option>
           </select>
         </label>
+        <label class="photos" title="Sizes we hold no pair of: can your customer still order them? Then we source the pair.">Sizes without stock
+          <select class="select" id="add-oos">
+            <option value="shop">Like my shop</option>
+            <option value="yes">Can be ordered</option>
+            <option value="no">Sold out</option>
+          </select>
+        </label>
       </div>
       <div class="filterbox" id="add-filters" hidden>
         <label>Brand <select class="select" id="add-brand"><option value="">All brands</option></select></label>
@@ -691,6 +698,7 @@
   const canMake = (item) => item.sizes_48h > 0 || (add.slowPages && item.sizes_slow > 0);
 
   $("add-photos").value = localStorage.getItem("catalogue-photos") === "own" ? "own" : "lojiq";
+  $("add-oos").value = ["yes", "no"].includes(localStorage.getItem("catalogue-oos")) ? localStorage.getItem("catalogue-oos") : "shop";
 
   function addQuery(more) {
     // One model at a time comes whole, so "select the model" really selects all of it.
@@ -923,6 +931,7 @@
   }
 
   $("add-photos").addEventListener("change", (event) => localStorage.setItem("catalogue-photos", event.target.value));
+  $("add-oos").addEventListener("change", (event) => localStorage.setItem("catalogue-oos", event.target.value));
 
   $("add-tags").addEventListener("click", (event) => {
     const button = event.target.closest("[data-untag]");
@@ -979,6 +988,7 @@
   $("selbar-add").addEventListener("click", async (event) => {
     const button = event.currentTarget;
     const photos = $("add-photos").value;
+    const withoutStock = $("add-oos").value;
     const skus = [...add.sel.keys()];
     const waiting = [...add.sel.values()].filter((i) => !canMake(i)).length;
     button.disabled = true;
@@ -987,7 +997,7 @@
       await api("/api/catalogue/choose-many", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ skus, photos })
+        body: JSON.stringify({ skus, photos, sell_without_stock: withoutStock })
       });
 
       say(skus.length + (skus.length === 1 ? " product" : " products") + " queued. " +

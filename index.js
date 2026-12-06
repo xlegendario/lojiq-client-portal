@@ -2362,6 +2362,13 @@ app.post("/api/catalogue/choose-many", express.json({ limit: "100kb" }), async (
     if (skus.length > 500) return res.status(400).json({ error: "At most 500 products at a time." });
     if (!["lojiq", "own"].includes(photos)) return res.status(400).json({ error: "Our photos or your own?" });
 
+    /*
+      Sizes we hold no pair of: orderable (we source them), sold out, or
+      like the store's own products (null; the push reads those).
+    */
+    const withoutStock = asText(req.body?.sell_without_stock).toLowerCase();
+    const sellWithoutStock = withoutStock === "yes" ? true : withoutStock === "no" ? false : null;
+
     const now = new Date().toISOString();
 
     await supabaseCall("store_catalogue_choices?on_conflict=merchant_record_id,sku", {
@@ -2372,6 +2379,7 @@ app.post("/api/catalogue/choose-many", express.json({ limit: "100kb" }), async (
         sku,
         choice: "add",
         photos,
+        sell_without_stock: sellWithoutStock,
         status: "pending",
         error: null,
         decided_at: now,
