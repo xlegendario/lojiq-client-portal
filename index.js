@@ -2298,7 +2298,14 @@ app.get("/api/catalogue/add", async (req, res) => {
       ...{ limit: req.query.limit, offset: req.query.offset }
     });
 
-    res.json({ ok: true, view: trending ? "trending" : "stock", ...answer });
+    /*
+      Whether the push can make a page from stock that takes 3-5 days: only
+      for a store with a Partner location to put it on (consignmentRun
+      slowOnlyAdds). Everywhere else such a product waits for a 48h pair.
+    */
+    const slowPages = Boolean(String(fields?.["Shopify Partner Location ID"] ?? "").trim());
+
+    res.json({ ok: true, view: trending ? "trending" : "stock", slow_pages: slowPages, ...answer });
   } catch (err) {
     console.error("Failed to read what can be added:", err);
     res.status(500).json({ error: "Could not read our stock", details: err.message });

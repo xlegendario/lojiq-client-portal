@@ -233,7 +233,7 @@
 
     <p class="lead">
       Add products from Lojiq to your shop in bulk, and manage the ones you carry.
-      Changes reach your Shopify on our next pass, within half an hour.
+      Added products reach your Shopify within a few minutes; other changes on our next pass, within half an hour.
     </p>
 
     <div class="tabs" role="tablist">
@@ -685,7 +685,10 @@
 
   /* ------------------------------------------------------------- add */
 
-  const add = { view: "stock", items: [], total: 0, sel: new Map(), open: null, loading: 0 };
+  const add = { view: "stock", items: [], total: 0, sel: new Map(), open: null, loading: 0, slowPages: false };
+
+  // Whether the push can make this product's page now (see the queued text).
+  const canMake = (item) => item.sizes_48h > 0 || (add.slowPages && item.sizes_slow > 0);
 
   $("add-photos").value = localStorage.getItem("catalogue-photos") === "own" ? "own" : "lojiq";
 
@@ -743,12 +746,13 @@
     if (add.view === "trending" && item.rank) sub.push("#" + item.rank);
     sub.push(esc(item.sku));
     /*
-      The push makes a page only for stock that ships in 48h (consignmentRun
-      choiceOutcomes): anything else waits until such a pair comes in.
+      The push makes a page for stock that ships in 48h, and for 3-5 day
+      stock only in a store with a Partner location (consignmentRun):
+      anything else waits until such a pair comes in.
     */
     if (queued(item)) {
       sub.push('<span class="queued">' + (item.choice_status === "done" ? "Added"
-        : item.sizes_48h ? "Queued — in your shop within half an hour"
+        : canMake(item) ? "Queued — in your shop within a few minutes"
         : "Queued — created once we hold a pair that ships in 48h") + "</span>");
     }
     else if (item.estimate) sub.push('<span class="flag">We source it</span>');
@@ -828,6 +832,7 @@
       const answer = await api("/api/catalogue/add?" + addQuery(more));
       if (ticket !== add.loading) return;
 
+      add.slowPages = Boolean(answer.slow_pages);
       add.total = Number(answer.total) || 0;
       add.listed = Number(answer.listed ?? answer.total) || 0;
       add.items = more ? add.items.concat(answer.items || []) : (answer.items || []);
@@ -973,7 +978,7 @@
     const button = event.currentTarget;
     const photos = $("add-photos").value;
     const skus = [...add.sel.keys()];
-    const waiting = [...add.sel.values()].filter((i) => !i.sizes_48h).length;
+    const waiting = [...add.sel.values()].filter((i) => !canMake(i)).length;
     button.disabled = true;
 
     try {
@@ -985,7 +990,7 @@
 
       say(skus.length + (skus.length === 1 ? " product" : " products") + " queued. " +
         (photos === "own" ? "Created as draft without photos, " : "Created with Lojiq photos, ") +
-        "in your shop within half an hour." +
+        "in your shop within a few minutes." +
         (waiting ? " " + waiting + " without 48h stock wait until we hold a pair that ships in 48h." : ""));
       add.sel.clear();
       await loadAdd();
@@ -1115,8 +1120,8 @@
 
       const done = {
         add: photos === "own"
-          ? "Queued. It is created as a draft in your Shopify on our next pass, ready for your photos."
-          : "Queued. It is created in your Shopify on our next pass, within half an hour.",
+          ? "Queued. It is created as a draft in your Shopify within a few minutes, ready for your photos."
+          : "Queued. It is created in your Shopify within a few minutes.",
         unlinked: "Unlinked. Our stock comes off it on the next pass.",
         deactivated: "Switched off. Our stock comes off and the product goes to draft on the next pass.",
         none: "Undone."
