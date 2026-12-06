@@ -483,6 +483,22 @@
         delivery_time: "1-2 business days"
       };
 
+      const SAMPLE_STORE_ORDER = {
+        id: "ORD-040001",
+        reference: "#100231",
+        sku: SAMPLE_CATALOG_ITEM.sku,
+        size: SAMPLE_CATALOG_ITEM.size,
+        product_name: SAMPLE_CATALOG_ITEM.product_name,
+        price: SAMPLE_CATALOG_ITEM.price,
+        taxation: SAMPLE_CATALOG_ITEM.taxation,
+        status: "pending_confirmation",
+        fulfillment_status: "APLUG Processing",
+        shipping_status: null,
+        tracking_url: null,
+        created_at: "2026-12-06T14:00:00.000Z",
+        currency: "EUR"
+      };
+
       const PAGINATION = { current_page: 1, per_page: 50, total: 1, last_page: 1, has_more_pages: false };
 
       /*
@@ -658,14 +674,14 @@
         {
           id: "buying",
           title: "List Lojiq Stock",
-          intro: "For selling our stock in your own shop. Pull our catalogue, show it to your customers, and send us an order the moment one of them buys. We check the pair live and reserve it for you.",
+          intro: "For selling our stock in your own shop. Pull our catalogue, show it to your customers, and send us an order the moment one of them buys. The order becomes a normal store order on your account: same invoicing, same labels, shipped to you.",
           flow: [
             { title: "Pull the catalogue", text: "Every 15 minutes is plenty. Store each item's id: it stays the same between pulls.", call: "GET /catalog" },
-            { title: "Your customer buys", text: "Send us the id of the item. We check live whether the pair is still there and buy it for you at the catalogue price.", call: "POST /orders", status: "is_open: true" },
+            { title: "Your customer buys", text: "Send us the id of the item and your own order number. We check live whether the pair is still there and accept the order at the catalogue price.", call: "POST /orders", status: "status: pending_confirmation" },
             { title: "Out of stock?", text: "If the pair sold in the meantime you get 409 out_of_stock straight away, so you can tell your customer.", status: "409 out_of_stock" },
-            { title: "The seller confirms", text: "The pair is reserved for you and invoice_amount tells you what you pay.", event: "want_to_buy.filled", status: "fulfillment_status: Allocated" },
-            { title: "On its way", text: "The pair is shipped to you and tracking starts.", event: "want_to_buy.shipped", status: "shipping_status: Shipped" },
-            { title: "Delivered", text: "You have the pair.", event: "want_to_buy.delivered", status: "shipping_status: Delivered" }
+            { title: "Confirmed", text: "The seller confirmed the pair. If the first seller cannot deliver we keep looking for you (status sourcing).", call: "GET /orders/{id}", status: "status: confirmed" },
+            { title: "On its way", text: "The pair is shipped to you; tracking_url is filled.", call: "GET /orders", status: "status: shipped" },
+            { title: "Delivered", text: "You have the pair.", status: "status: delivered" }
           ],
           sections: ["Catalog", "Orders"],
           object: {
@@ -685,28 +701,22 @@
             {
               field: "POST /orders answer",
               rows: [
-                ["200", "The pair was there and is bought for you. data.item is the purchase; follow it with GET /orders/{id} or the want-to-buy feed.", "Keep data.item.id."],
-                ["409 out_of_stock", "The pair is no longer available.", "Tell your customer, or offer another size."],
+                ["200", "The pair was there and the order is accepted. data.order is your order; the price and taxation are fixed.", "Keep data.order.id (ORD-…)."],
+                ["409 out_of_stock", "The pair is no longer available. Nothing was ordered.", "Tell your customer, or offer another size."],
                 ["400", "The id is missing or is not a catalogue id.", "Send the id from GET /catalog."]
               ]
             },
             {
-              field: "fulfillment_status (on the order)",
+              field: "status (on the order)",
               rows: [
-                ["Outsource / Pending", "Bought, waiting for the seller to confirm. is_open is true.", "Nothing, or cancel."],
-                ["Allocated", "The seller confirmed and the pair is reserved for you.", "Nothing."],
-                ["Requested Label / Ready to Ship", "The seller is preparing the parcel.", "Nothing."],
-                ["Fulfilled", "Shipped. From here, follow shipping_status.", "Nothing."],
-                ["Cancelled", "The order is off: you cancelled it, or the seller could not deliver.", "Tell your customer."]
+                ["pending_confirmation", "Accepted; the seller holding the pair is confirming it.", "Nothing, or cancel."],
+                ["sourcing", "The first seller could not confirm; we are finding the pair elsewhere for you.", "Nothing, or cancel."],
+                ["confirmed", "A seller confirmed and the pair is being prepared for shipping to you.", "Nothing."],
+                ["shipped", "On its way to you. tracking_url is filled.", "Nothing."],
+                ["delivered", "You have the pair.", "Nothing."],
+                ["cancelled", "The order is off: you cancelled it, or we could not deliver.", "Tell your customer."]
               ]
             }
-          ],
-          events: [
-            ["want_to_buy.filled", "The seller confirmed; invoice_amount is known", ""],
-            ["want_to_buy.shipped", "The parcel is on its way to you", "Use tracking_url"],
-            ["want_to_buy.delivered", "The pair is delivered", ""],
-            ["want_to_buy.cancelled", "The order was cancelled", "Tell your customer"],
-            ["want_to_buy.updated", "Anything else changed, such as the tracking number", "Check changes"]
           ]
         }
       ];
@@ -968,20 +978,36 @@
           method: "POST",
           path: "/orders",
           title: "Order a pair",
-          text: "Send this the moment your customer buys. We check live whether the pair is still there; if it is, it is bought for you at the catalogue price.",
+          text: "Send this the moment your customer buys. We check live whether the pair is still there; if it is, the order is accepted at the catalogue price.",
           params: [
             ["id", "body", "Yes", "string", "catalogue id", "The id of the item from GET /catalog"],
-            ["reference", "body", "No", "string", "up to 100 characters", "Your own order number. Sending the same one again returns the first order instead of buying twice"]
+            ["reference", "body", "No", "string", "up to 100 characters", "Your own order number. Sending the same one again for the same pair returns the first order instead of ordering twice"]
           ],
           curl: `curl -X POST "${API}/orders" \\\n${curlHeaders(` \\\n  -H "Content-Type: application/json"`)} \\\n  -d '${JSON.stringify({ id: SAMPLE_CATALOG_ITEM.id, reference: "#100231" })}'`,
-          success: { success: true, data: { item: { ...SAMPLE_WTB, sku: SAMPLE_CATALOG_ITEM.sku, size: SAMPLE_CATALOG_ITEM.size, product_name: SAMPLE_CATALOG_ITEM.product_name, brand: SAMPLE_CATALOG_ITEM.brand, max_price: null }, price: SAMPLE_CATALOG_ITEM.price, currency: "EUR", taxation: SAMPLE_CATALOG_ITEM.taxation, reference: "#100231" } },
+          success: { success: true, data: { order: SAMPLE_STORE_ORDER, price: SAMPLE_STORE_ORDER.price, currency: "EUR", taxation: SAMPLE_STORE_ORDER.taxation, reference: "#100231" } },
           error: { success: false, message: "This pair is no longer available", code: "out_of_stock" },
           notes: [
             "409 with code out_of_stock: the pair sold since your last pull. Nothing was ordered.",
-            "One pair per call. To order two pairs, call it twice with two references.",
-            "Keep data.item.id. The order is followed like a want-to-buy: GET /orders/{id}, the want-to-buy feed and the want_to_buy webhooks.",
-            "A test key checks the id against the catalogue and answers in the live shape, without ordering anything."
+            "One pair per call. To order two pairs, call it twice.",
+            "The pair is shipped to you, never to your customer.",
+            "A test key checks the id against the catalogue without ordering anything."
           ]
+        },
+        {
+          group: "Orders",
+          id: "order-list",
+          method: "GET",
+          path: "/orders",
+          title: "List your orders",
+          text: "Your orders placed through the API, newest first. Poll this to follow them all at once.",
+          params: [
+            ["page", "query", "No", "integer", ">= 1", "Page number, default 1"],
+            ["per_page", "query", "No", "integer", "1..100", "Page size, default 50"]
+          ],
+          curl: `curl "${API}/orders" \\\n${curlHeaders()}`,
+          success: { success: true, data: { items: [{ ...SAMPLE_STORE_ORDER, status: "shipped", fulfillment_status: "Fulfilled", shipping_status: "Shipped", tracking_url: "https://tracking.dpd.de/status/en_US/parcel/05212345678901" }], pagination: PAGINATION } },
+          error: { success: false, message: "Invalid or revoked API key" },
+          notes: ["Covers the last 100 orders."]
         },
         {
           group: "Orders",
@@ -989,11 +1015,11 @@
           method: "GET",
           path: "/orders/{id}",
           title: "Get one order",
-          params: [["id", "path", "Yes", "uuid", "", "data.item.id from POST /orders"]],
-          curl: `curl "${API}/orders/3b0c8e52-6a1f-4d7e-9b24-5f8a1c2d3e40" \\\n${curlHeaders()}`,
-          success: { success: true, data: { item: SAMPLE_WTB_SHIPPED } },
-          error: { success: false, message: "Want-to-buy not found" },
-          notes: ["The same as GET /want-to-buys/{id}. To follow all your orders at once, poll GET /want-to-buys with updated_since."]
+          params: [["id", "path", "Yes", "string", "ORD-…", "data.order.id from POST /orders"]],
+          curl: `curl "${API}/orders/ORD-040001" \\\n${curlHeaders()}`,
+          success: { success: true, data: { order: { ...SAMPLE_STORE_ORDER, status: "confirmed", fulfillment_status: "Allocated" } } },
+          error: { success: false, message: "Order not found" },
+          notes: ["status is the field to act on; fulfillment_status and shipping_status are our internal detail."]
         },
         {
           group: "Orders",
@@ -1001,13 +1027,13 @@
           method: "DELETE",
           path: "/orders/{id}",
           title: "Cancel an order",
-          text: "When your customer cancels. Possible while the seller has not confirmed yet.",
-          params: [["id", "path", "Yes", "uuid", "", "data.item.id from POST /orders"]],
-          curl: `curl -X DELETE "${API}/orders/3b0c8e52-6a1f-4d7e-9b24-5f8a1c2d3e40" \\\n${curlHeaders()}`,
-          success: { success: true, data: { item: { ...SAMPLE_WTB, is_open: false, purchase_status: "Cancelled", fulfillment_status: "Cancelled", updated_at: "2026-09-03T08:00:00.000Z" } } },
-          error: { success: false, message: "This want-to-buy can no longer be cancelled (Allocated). Contact support." },
+          text: "When your customer cancels. Possible while the status is pending_confirmation or sourcing.",
+          params: [["id", "path", "Yes", "string", "ORD-…", "data.order.id from POST /orders"]],
+          curl: `curl -X DELETE "${API}/orders/ORD-040001" \\\n${curlHeaders()}`,
+          success: { success: true, data: { order: { ...SAMPLE_STORE_ORDER, status: "cancelled", fulfillment_status: "Cancelled" } } },
+          error: { success: false, message: "This order can no longer be cancelled (confirmed). Contact support." },
           notes: [
-            "Returns 409 once the seller has confirmed: contact support then.",
+            "Returns 409 once a seller has confirmed: contact support then.",
             "Cancelling one that is already cancelled returns 200 with already_cancelled: true."
           ]
         }
@@ -1096,7 +1122,7 @@ function isGenuineWebhook(rawBody, headers, secret) {
                 <a href="#${chapter.id}-object">The ${esc(chapter.object.name.toLowerCase())} object</a>
                 <a href="#${chapter.id}-statuses">Statuses</a>
                 <a href="#${chapter.id}-endpoints">Endpoints</a>
-                <a href="#${chapter.id}-webhooks">Webhooks</a>
+                ${chapter.events && chapter.events.length ? `<a href="#${chapter.id}-webhooks">Webhooks</a>` : ""}
               </nav>
             </div>
 
@@ -1128,11 +1154,12 @@ function isGenuineWebhook(rawBody, headers, secret) {
               `).join("")}
             </div>
 
+${chapter.events && chapter.events.length ? `
             <div class="card" id="${chapter.id}-webhooks">
               <h2>${esc(chapter.title)} webhooks</h2>
               <p class="lead">Subscribe under <strong>Manage Keys</strong>. How deliveries are signed and retried is under <a href="#webhooks">Webhooks</a>.</p>
               ${eventTable(chapter.events)}
-            </div>
+            </div>` : ""}
           </div>`;
       }
 
@@ -1263,7 +1290,7 @@ function isGenuineWebhook(rawBody, headers, secret) {
               </ul>
 
               <h3>Events</h3>
-              ${CHAPTERS.map((c) => `<p class="small muted">${esc(c.title)}</p>${eventTable(c.events)}`).join("")}
+              ${CHAPTERS.filter((c) => c.events && c.events.length).map((c) => `<p class="small muted">${esc(c.title)}</p>${eventTable(c.events)}`).join("")}
 
               <h3>A delivery</h3>
               ${codeBlock(`POST https://your-endpoint.example.com/webhooks
@@ -1361,7 +1388,7 @@ X-Webhook-Signature: sha256=5f0c…`, "Headers")}
               <label class="field">Endpoint URL
                 <input type="url" name="url" required placeholder="https://your-endpoint.example.com/webhooks" />
               </label>
-              ${CHAPTERS.map((c) => `
+              ${CHAPTERS.filter((c) => c.events && c.events.length).map((c) => `
                 <fieldset class="event-group">
                   <span>${esc(c.title)}</span>
                   ${c.events.map(([e]) => `<label><input type="checkbox" name="events" value="${e}" checked /> <code>${e}</code></label>`).join("")}
