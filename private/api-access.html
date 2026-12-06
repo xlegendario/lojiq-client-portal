@@ -674,9 +674,9 @@
               ["id", "string", "One SKU in one size. The same in every pull; send it back with POST /orders."],
               ["sku, size, product_name, brand", "string", "The pair. size is EU, written as 42, 42.5 or 37 1/3."],
               ["image_url", "string or null", "A product photo, for internal use."],
-              ["price", "number", "What you pay us in EUR. Excluding VAT for VAT0 and VAT21, the full price for MARGIN."],
+              ["price", "number", "What you pay us in EUR, always excluding VAT. MARGIN pairs carry no VAT."],
               ["currency", "string", "Always EUR."],
-              ["taxation", "string", "MARGIN, VAT0 or VAT21: how the pair is invoiced to you."],
+              ["taxation", "string", "How the pair is invoiced to you: MARGIN (margin scheme), or VAT0 (reverse charge, stores outside the Netherlands) / VAT21 (21% on top, Dutch stores)."],
               ["quantity", "integer", "How many pairs of this SKU and size are available right now."],
               ["delivery_time", "string", "How long the pair takes to reach you."]
             ]
@@ -957,7 +957,7 @@
           notes: [
             "Walk the pages until has_more_pages is false. An item missing from a full pull is sold out: take it offline.",
             "The id of an item stays the same between pulls. Store it with the item and send it back when you order.",
-            "price is what you pay us: excluding VAT for VAT0 and VAT21, the full price for MARGIN. taxation says which.",
+            "price is what you pay us, always excluding VAT. taxation says how it is invoiced: MARGIN, or VAT0 abroad / VAT21 for Dutch stores.",
             "Prices and stock change all day. Pulling every 15 minutes is fine; more often is not needed, because every order is checked live anyway.",
             "Your own consigned stock is never in your catalogue."
           ]
