@@ -836,10 +836,11 @@
           keeps it sold out at a stand-in price (the dearest Standard), so the
           product card never reads "from €0". Not a price anyone pays.
         */
-        if (variant === "Express" && s.our_price === null) return '<td class="num"><span class="dim" title="No Lojiq pair on this size right now, so Express cannot be ordered.">Sold out</span></td>';
+        if (variant === "Express" && (s.available === false || (s.available == null && s.our_price === null))) return '<td class="num"><span class="dim" title="No Lojiq pair on this size right now, so Express cannot be ordered.">Sold out</span></td>';
         // Blue = Lojiq sets this price now: the size is on and we hold a pair.
-        const lojiqOn = priced && s.mode === "auto" && g.our_stock > 0 && s.our_price !== null;
-        const shown = lojiqOn ? s.our_price : s.mode === "custom" && s.custom_price ? s.custom_price : s.store_price;
+        const lojiqOn = priced && s.mode === "auto" && g.our_stock > 0 && (s.our_price !== null || (variant === "Express" && s.available === true));
+        // What the shop asks now (read live from Shopify), a typed custom price before the next pass.
+        const shown = s.mode === "custom" && s.custom_price ? s.custom_price : s.store_price;
         // Always a field: typing a price makes the size Custom by itself.
         const price = priced
           ? '<input class="input amount' + (lojiqOn ? " lojiq" : "") + '" type="number" step="0.01" min="1" data-id="' + s.id + '" data-was="' + esc(shown ?? "") + '" value="' + esc(shown ?? "") + '" aria-label="Selling price ' + esc(s.label || s.size) + '">'

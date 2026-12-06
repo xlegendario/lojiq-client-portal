@@ -2733,13 +2733,16 @@ app.get("/api/catalogue/product", async (req, res) => {
     const lojiqOf = new Map((product?.sizes || []).map((s) => [s.size, sizePrices(s, fields).lojiq]));
     const deliveryOf = new Map((product?.sizes || []).map((s) => [s.size, s.fast ? "48h" : "3-5 days"]));
 
-    const titles = new Map();
-    if (doubled) {
-      const data = await shopifyRead(fields,
-        `query($id: ID!) { product(id: $id) { variants(first: 250) { nodes { legacyResourceId title } } } }`,
-        { id: `gid://shopify/Product/${productId}` });
-      for (const v of data?.product?.variants?.nodes || []) titles.set(asText(v.legacyResourceId), asText(v.title));
-    }
+    /*
+      The live price and whether it can be bought, from Shopify itself:
+      store_listings is refreshed once a day at best, and a panel showing
+      last week's price is worse than none. Read from this server only.
+    */
+    const live = new Map();
+    const data = await shopifyRead(fields,
+      `query($id: ID!) { product(id: $id) { variants(first: 250) { nodes { legacyResourceId title price availableForSale } } } }`,
+      { id: `gid://shopify/Product/${productId}` });
+    for (const v of data?.product?.variants?.nodes || []) live.set(asText(v.legacyResourceId), v);
 
     res.json({
       ok: true,
@@ -2748,10 +2751,14 @@ app.get("/api/catalogue/product", async (req, res) => {
         .map((row) => ({
           id: row.id,
           size: asText(row.size),
-          label: titles.get(asText(row.shopify_variant_id)) || asText(row.size),
+          label: (doubled && asText(live.get(asText(row.shopify_variant_id))?.title)) || asText(row.size),
+          available: live.has(asText(row.shopify_variant_id)) ? live.get(asText(row.shopify_variant_id)).availableForSale === true : null,
           lojiq_price: lojiqOf.get(asText(row.size).trim()) ?? null,
           delivery: deliveryOf.get(asText(row.size).trim()) || null,
-          store_price: row.store_price === null ? null : Number(row.store_price),
+          // Shopify's price now when it could be read, else the last one we saw.
+          store_price: Number(live.get(asText(row.shopify_variant_id))?.price) > 0
+            ? Number(live.get(asText(row.shopify_variant_id)).price)
+            : row.store_price === null ? null : Number(row.store_price),
           our_price: row.shopify_price === null ? null : Number(row.shopify_price),
           custom_price: row.custom_price === null ? null : Number(row.custom_price),
           mode: asText(row.price_mode) || "auto",
