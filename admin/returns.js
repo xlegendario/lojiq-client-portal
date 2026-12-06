@@ -730,10 +730,17 @@ export function createReturns({ db, airtable, rompslomp = null, purchases = null
       }
 
       if (!row) {
+        // Our SKU Master name, not the unit's: a unit can carry a
+        // marketplace's or a store's title, and every channel reads this row.
+        const master = await airtable
+          .select("SKU Master", { formula: `{SKU} = '${sku.toUpperCase().replace(/'/g, "\\'")}'`, fields: ["Product Name"], pageSize: 1 })
+          .catch(() => null);
+        const masterName = text(master?.records?.[0]?.fields?.["Product Name"]);
+
         await db.insert("consignment_inventory", [{
           seller_record_id: sellerRecord,
           seller_id: text(first(u["Seller ID (Lookup)"])),
-          product_name: text(u["Product Name"]) || null,
+          product_name: masterName || text(u["Product Name"]) || null,
           sku,
           size,
           brand: text(first(u.Brand)) || null,
