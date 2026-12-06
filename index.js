@@ -13,6 +13,9 @@ import { createPartnerPortal, partnerPagePath } from "./partner/partnerPortal.js
 import { createAuditLog } from "./admin/adminAudit.js";
 import { createSavedFilters } from "./admin/adminFilters.js";
 import { suggestedItems } from "./shelfSuggested.js";
+import { cachedRead, categoryOf, createStockCache, normSku, query, sizePrices, summarise, trendingSkus } from "./catalogueAdd.js";
+import { modelFor } from "./vendor/models.js";
+import { minimumSellingPrice } from "./vendor/storePricing.js";
 
 dotenv.config();
 
@@ -2188,23 +2191,191 @@ app.get("/api/catalogue/mine", async (req, res) => {
   }
 });
 
+/*
+ * Add products: our stock (view=stock) or the trend list (view=trending),
+ * filtered, sorted and grouped per model in catalogueAdd.js.
+ */
+const catalogueStock = createStockCache(() => supabaseRpc("catalogue_stock_summary", {}));
+const networkScores = cachedRead(async () =>
+  new Map((await readAllRows("storefront_scores?select=sku,score&order=sku.asc")).map((row) => [normSku(row.sku), Number(row.score) || 0])));
+
+async function readAllRows(path) {
+  const rows = [];
+  for (let from = 0; ; from += 1000) {
+    const page = await supabaseCall(path, { headers: { Range: `${from}-${from + 999}` } });
+    rows.push(...(page || []));
+    if (!page || page.length < 1000) return rows;
+  }
+}
+
+async function merchantFieldsFor(merchantId) {
+  const record = await airtable(AIRTABLE_MERCHANTS_TABLE).find(merchantId).catch(() => null);
+  return record?.fields || {};
+}
+
 app.get("/api/catalogue/add", async (req, res) => {
   try {
     const merchantId = await shelfMerchantId(req, res);
 
     if (!merchantId) return;
 
-    const answer = await supabaseRpc("store_catalogue_to_add", {
-      p_merchant: merchantId,
-      p_search: asText(req.query.search).trim() || null,
-      p_new_only: asText(req.query.new) === "1",
-      ...pageArgs(req)
+    const id = encodeURIComponent(merchantId);
+    const trending = asText(req.query.view) === "trending";
+
+    const [stock, scores, fields, carried, choices, trends] = await Promise.all([
+      catalogueStock(),
+      networkScores(),
+      merchantFieldsFor(merchantId),
+      readAllRows(`store_catalogue_products?select=sku&merchant_record_id=eq.${id}&order=sku.asc`),
+      readAllRows(`store_catalogue_choices?select=sku,choice,status&merchant_record_id=eq.${id}&order=sku.asc`),
+      readAllRows(`store_trend_suggestions?select=sku,name,brand,model,score,market_price,picture_url&merchant_record_id=eq.${id}&dismissed_at=is.null&order=score.desc,sku.asc`)
+    ]);
+
+    const have = new Set(carried.map((row) => normSku(row.sku)));
+    const choiceOf = new Map(choices.map((row) => [normSku(row.sku), row]));
+    const suggestionOf = new Map(trends.map((row) => [normSku(row.sku), row]));
+    const bySku = new Map(stock.map((p) => [p.sku, p]));
+
+    const decorate = (item, sku, rank = null) => {
+      const choice = choiceOf.get(sku);
+      return {
+        ...item,
+        rank,
+        score: scores.get(sku) || Number(suggestionOf.get(sku)?.score) || 0,
+        choice: choice?.choice || null,
+        choice_status: choice?.status || null
+      };
+    };
+
+    let items;
+
+    if (trending) {
+      items = trendingSkus({ scores, suggestions: trends, have })
+        .map((sku, i) => {
+          const held = bySku.get(sku);
+          if (held) return decorate(summarise(held, fields), sku, i + 1);
+
+          // Not in our stock: only the store's own trend list knows its name and market price.
+          const row = suggestionOf.get(sku);
+          if (!row) return null;
+
+          const market = Number(row.market_price) > 0 ? Number(row.market_price) : null;
+          return decorate({
+            sku,
+            name: asText(row.name) || sku,
+            brand: asText(row.brand),
+            model: asText(row.model) || modelFor(row.name) || "",
+            category: categoryOf(row.name, []),
+            picture: asText(row.picture_url),
+            sizes_48h: 0,
+            sizes_slow: 0,
+            pairs: 0,
+            lojiq_from: market,
+            selling_from: market === null ? null : minimumSellingPrice({ buyingPrice: market, vatType: "MARGIN", merchantFields: fields }),
+            estimate: true,
+            is_new: false,
+            first_seen: null
+          }, sku, i + 1);
+        })
+        .filter(Boolean)
+        .map((item, i) => ({ ...item, rank: i + 1 }));
+    } else {
+      items = stock.filter((p) => !have.has(p.sku)).map((p) => decorate(summarise(p, fields), p.sku));
+    }
+
+    const category = asText(req.query.category);
+
+    const answer = query(items, {
+      search: asText(req.query.search),
+      brand: asText(req.query.brand),
+      model: asText(req.query.model),
+      category: ["shoes", "clothing"].includes(category) ? category : "",
+      fast: asText(req.query.fast) === "1",
+      fresh: asText(req.query.new) === "1",
+      minSizes: Number(req.query.min_sizes) || 0,
+      sort: trending ? "popular" : asText(req.query.sort) || "popular",
+      group: !trending,
+      ...{ limit: req.query.limit, offset: req.query.offset }
     });
 
-    res.json({ ok: true, ...(answer || { total: 0, items: [] }) });
+    res.json({ ok: true, view: trending ? "trending" : "stock", ...answer });
   } catch (err) {
     console.error("Failed to read what can be added:", err);
     res.status(500).json({ error: "Could not read our stock", details: err.message });
+  }
+});
+
+/* The sizes of one product we hold, with both prices, for the side panel. */
+app.get("/api/catalogue/add/sizes", async (req, res) => {
+  try {
+    const merchantId = await shelfMerchantId(req, res);
+
+    if (!merchantId) return;
+
+    const sku = catalogueSku(req.query.sku);
+    if (!sku) return res.status(400).json({ error: "Which product?" });
+
+    const [stock, fields] = await Promise.all([catalogueStock(), merchantFieldsFor(merchantId)]);
+    const product = stock.find((p) => p.sku === sku);
+
+    res.json({
+      ok: true,
+      sku,
+      sizes: (product?.sizes || []).map((size) => {
+        const { lojiq, selling } = sizePrices(size, fields);
+        return {
+          size: size.size,
+          pairs: (size.fast?.pairs || 0) + (size.slow?.pairs || 0),
+          delivery: size.fast ? "48h" : "3-5 days",
+          lojiq_price: lojiq,
+          selling_price: selling
+        };
+      })
+    });
+  } catch (err) {
+    console.error("Failed to read a product's sizes:", err);
+    res.status(500).json({ error: "Could not read the sizes", details: err.message });
+  }
+});
+
+/*
+ * Add many products at once. The same choice as /api/catalogue/choose with
+ * "add", written in one go; the consignment push carries it out.
+ */
+app.post("/api/catalogue/choose-many", express.json({ limit: "100kb" }), async (req, res) => {
+  try {
+    const merchantId = await shelfMerchantId(req, res);
+
+    if (!merchantId) return;
+
+    const photos = asText(req.body?.photos).toLowerCase();
+    const skus = [...new Set((Array.isArray(req.body?.skus) ? req.body.skus : []).map(catalogueSku).filter(Boolean))];
+
+    if (!skus.length) return res.status(400).json({ error: "Select at least one product." });
+    if (skus.length > 500) return res.status(400).json({ error: "At most 500 products at a time." });
+    if (!["lojiq", "own"].includes(photos)) return res.status(400).json({ error: "Our photos or your own?" });
+
+    const now = new Date().toISOString();
+
+    await supabaseCall("store_catalogue_choices?on_conflict=merchant_record_id,sku", {
+      method: "POST",
+      headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+      body: JSON.stringify(skus.map((sku) => ({
+        merchant_record_id: merchantId,
+        sku,
+        choice: "add",
+        photos,
+        status: "pending",
+        error: null,
+        decided_at: now,
+        done_at: null
+      })))
+    });
+
+    res.json({ ok: true, added: skus.length, photos });
+  } catch (err) {
+    console.error("Failed to save the selection:", err);
+    res.status(500).json({ error: "Could not save that", details: err.message });
   }
 });
 

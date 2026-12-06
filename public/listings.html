@@ -166,6 +166,56 @@
   .down { color: var(--green); }
   .up { color: var(--amber); }
 
+  /* Add products */
+  .filterbox[hidden], .selbar[hidden], .drawer[hidden], .trendnote[hidden], #tab-add [hidden] { display: none !important; }
+  .segbox { display: inline-flex; gap: 2px; padding: 3px; border-radius: 10px; background: var(--panel); border: 1px solid var(--border); }
+  .seg { height: 28px; padding: 0 12px; border-radius: 7px; border: 0; background: transparent; color: var(--muted); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+  .seg[aria-pressed="true"] { background: var(--border); color: var(--text); }
+  .photos { display: inline-flex; gap: 8px; align-items: center; color: var(--muted); font-size: 13px; margin-left: auto; }
+  .filterbox { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-end; padding: 12px 14px; margin: -4px 0 12px; background: var(--panel); border: 1px solid var(--border); border-radius: 11px; }
+  .filterbox label:not(.check) { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
+  .filterbox label.check { height: 36px; color: var(--text); }
+  .tags { display: flex; flex-wrap: wrap; gap: 6px; margin: -4px 0 10px; }
+  .tags:empty { display: none; }
+  .tag { display: inline-flex; align-items: center; gap: 4px; height: 26px; padding: 0 4px 0 10px; border-radius: 99px; background: #1B2A40; color: #CFE3FF; font-size: 12.5px; }
+  .tag button { background: none; border: 0; color: var(--primary-soft); cursor: pointer; font: inherit; padding: 0 5px; }
+  .trendnote { margin: 0 0 12px; padding: 10px 12px; border-radius: 10px; background: var(--panel); border: 1px solid var(--border); font-size: 13px; color: #B9B9C2; }
+  .trendnote strong { color: var(--text); }
+  .table { border: 1px solid var(--border); border-radius: 11px; overflow: hidden; }
+  .grow { display: grid; grid-template-columns: 24px 36px minmax(0, 1fr) 56px 64px 118px 128px; gap: 12px; align-items: center; padding: 0 12px; }
+  .ghead { height: 38px; background: var(--panel); border-bottom: 1px solid var(--border); color: var(--muted); font-size: 12px; font-weight: 600; }
+  .gmodel { height: 34px; background: #0D0D10; border-bottom: 1px solid #1F1F24; font-size: 12.5px; }
+  .gmodel .label { grid-column: 2 / -1; }
+  .gmodel .label span { color: var(--muted); }
+  .gmore { min-height: 36px; border-bottom: 1px solid #1A1A1F; }
+  .gmore .linkbtn { grid-column: 3 / -1; justify-self: start; background: none; border: 0; padding: 0; color: var(--primary-soft); font: inherit; font-size: 13px; cursor: pointer; }
+  .gmore .linkbtn:hover { text-decoration: underline; }
+  .gitem { min-height: 58px; border-bottom: 1px solid #1A1A1F; }
+  .gitem.sel { background: #111925; }
+  .gitem.open { background: var(--panel-2); box-shadow: inset 3px 0 0 var(--primary); }
+  .gitem img, .gitem .blank { width: 36px; height: 45px; border-radius: 6px; object-fit: contain; background: #EDEDED; }
+  .gitem .name { background: none; border: 0; padding: 0; color: var(--text); font: inherit; font-weight: 600; cursor: pointer; text-align: left; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block; }
+  .gitem .name:hover { color: var(--primary-soft); }
+  .gitem .sub .flag { color: var(--primary-soft); }
+  .gitem .sub .queued { color: var(--amber); }
+  .num { text-align: right; font-variant-numeric: tabular-nums; }
+  .dim { color: var(--muted); }
+  .cb { display: flex; }
+  .cb input, .grow input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--primary); margin: 0; cursor: pointer; }
+  .drawer { position: fixed; top: 0; right: 0; bottom: 0; width: min(420px, 100%); background: var(--panel); border-left: 1px solid var(--border); padding: 18px; overflow-y: auto; z-index: 20; box-shadow: -16px 0 40px rgba(0,0,0,0.45); }
+  .drawer-head { display: flex; gap: 10px; align-items: flex-start; justify-content: space-between; margin-bottom: 12px; }
+  .drawer img { width: 100%; max-height: 220px; object-fit: contain; background: #EDEDED; border-radius: 10px; margin-bottom: 12px; }
+  .drawer .lead2 { color: #B9B9C2; font-size: 13px; margin: 0 0 8px; }
+  .drawer table td, .drawer table th { padding: 6px 8px 6px 0; border-bottom: 1px solid #1F1F24; }
+  .selbar { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); width: min(640px, calc(100% - 32px)); display: flex; flex-wrap: wrap; gap: 10px; align-items: center; background: var(--panel-2); border: 1px solid #3A3A42; border-radius: 13px; padding: 11px 13px; box-shadow: 0 12px 40px rgba(0,0,0,0.5); z-index: 15; }
+  .selbar strong { flex: 1 1 200px; font-size: 13.5px; }
+  @media (min-width: 900px) { .drawer-open .selbar { left: calc((100% - 420px) / 2); width: min(600px, calc(100% - 460px)); } }
+  @media (max-width: 760px) {
+    .grow { grid-template-columns: 24px 36px minmax(0, 1fr) 44px 92px; }
+    .grow > :nth-child(5), .grow > :nth-child(6) { display: none; }
+    .photos { margin-left: 0; }
+  }
+
   @media (max-width: 680px) {
     .head { flex-wrap: wrap; }
     .side { width: 100%; align-items: flex-start; text-align: left; }
@@ -182,19 +232,18 @@
     </header>
 
     <p class="lead">
-      Your own products, and the consignment stock of ours you do not carry yet.
-      Add what you want on your site; unlink or switch off what you don't.
+      Add products from Lojiq to your shop in bulk, and manage the ones you carry.
       Changes reach your Shopify on our next pass, within half an hour.
     </p>
 
     <div class="tabs" role="tablist">
-      <button class="tab" role="tab" data-tab="mine" aria-selected="true">My catalogue <span class="n" id="n-mine"></span></button>
-      <button class="tab" role="tab" data-tab="add" aria-selected="false">Add from Lojiq <span class="n" id="n-add"></span></button>
+      <button class="tab" role="tab" data-tab="add" aria-selected="true">Add products</button>
+      <button class="tab" role="tab" data-tab="mine" aria-selected="false">My products <span class="n" id="n-mine"></span></button>
       <button class="tab" role="tab" data-tab="suggested" aria-selected="false" id="tab-btn-suggested" hidden>Suggested <span class="n" id="n-suggested"></span></button>
       <button class="tab" role="tab" data-tab="autopricing" aria-selected="false" id="tab-btn-autopricing" hidden>Autopricing <span class="n" id="n-autopricing"></span></button>
     </div>
 
-    <section id="tab-mine">
+    <section id="tab-mine" hidden>
       <div class="tools">
         <input class="input search" id="search-mine" type="search" placeholder="Product or style code" autocomplete="off">
         <select class="select" id="status">
@@ -213,14 +262,79 @@
       <p class="note" id="note-mine" hidden></p>
     </section>
 
-    <section id="tab-add" hidden>
+    <section id="tab-add">
       <div class="tools">
-        <input class="input search" id="search-add" type="search" placeholder="Product, brand or style code" autocomplete="off">
-        <label class="check"><input type="checkbox" id="new-only"> New in the last 14 days</label>
-        <span class="count" id="count-add"></span>
+        <div class="segbox" id="add-view" role="group" aria-label="What to show">
+          <button class="seg" type="button" data-view="stock" aria-pressed="true">Lojiq Stock</button>
+          <button class="seg" type="button" data-view="trending" aria-pressed="false">Trending</button>
+        </div>
+        <input class="input search" id="search-add" type="search" placeholder="Search SKU, product or model" autocomplete="off">
+        <button class="btn" type="button" id="add-filters-btn" aria-expanded="false">Filters</button>
+        <select class="select" id="add-sort" aria-label="Sort">
+          <option value="popular">Best sellers</option>
+          <option value="sizes">Most sizes</option>
+          <option value="new">New at Lojiq</option>
+          <option value="price">Lowest price</option>
+        </select>
+        <label class="photos">Photos for new products
+          <select class="select" id="add-photos">
+            <option value="lojiq">Lojiq photos</option>
+            <option value="own">My own photos (draft)</option>
+          </select>
+        </label>
       </div>
-      <div class="rows" id="rows-add"><p class="loading">Loading&hellip;</p></div>
+      <div class="filterbox" id="add-filters" hidden>
+        <label>Brand <select class="select" id="add-brand"><option value="">All brands</option></select></label>
+        <label>Model <select class="select" id="add-model"><option value="">All models</option></select></label>
+        <label>Category
+          <select class="select" id="add-category">
+            <option value="">Shoes and clothing</option><option value="shoes">Shoes</option><option value="clothing">Clothing</option>
+          </select>
+        </label>
+        <label class="stockonly">Sizes in stock
+          <select class="select" id="add-min">
+            <option value="0">Any</option><option value="3">3 or more</option><option value="5">5 or more</option><option value="8">8 or more</option>
+          </select>
+        </label>
+        <label class="check stockonly"><input type="checkbox" id="add-fast"> Ships in 48h</label>
+        <label class="check stockonly"><input type="checkbox" id="add-new"> New at Lojiq (14 days)</label>
+      </div>
+      <div class="tags" id="add-tags"></div>
+      <p class="trendnote" id="add-trendnote" hidden>
+        <strong>What sells best across all Lojiq shops right now.</strong>
+        Products with Lojiq Stock ship from our stock. Products without stock still get a price on every size, and we source the pair when it sells.
+      </p>
+      <div class="table">
+        <div class="grow ghead">
+          <label class="cb"><input type="checkbox" id="add-all" aria-label="Select all shown"></label>
+          <span></span>
+          <span>Product <span class="dim" id="add-count"></span></span>
+          <span class="num">48h</span>
+          <span class="num">3-5 days</span>
+          <span class="num">Lojiq price from</span>
+          <span class="num">Selling price from</span>
+        </div>
+        <div id="rows-add"><p class="loading">Loading&hellip;</p></div>
+      </div>
+      <p class="note" id="add-foot">
+        Lojiq price = what you pay Lojiq for the pair. Selling price = what it goes into your shop for, with your margins.
+        Sizes show their delivery time: 48h, or 3-5 business days.
+      </p>
     </section>
+
+    <aside class="drawer" id="add-drawer" hidden aria-label="Product sizes">
+      <div class="drawer-head">
+        <div><strong id="drawer-name"></strong><div class="sub" id="drawer-sku"></div></div>
+        <button class="btn" type="button" id="drawer-close" aria-label="Close">&times;</button>
+      </div>
+      <div id="drawer-body"></div>
+    </aside>
+
+    <div class="selbar" id="add-selbar" hidden>
+      <strong id="selbar-label"></strong>
+      <button class="btn" type="button" id="selbar-clear">Deselect</button>
+      <button class="btn primary" type="button" id="selbar-add"></button>
+    </div>
 
     <section id="tab-suggested" hidden>
       <p class="note" style="margin: 0 0 12px">
@@ -310,7 +424,7 @@
   const PAGE = 60;
 
   const state = {
-    tab: "mine",
+    tab: "add",
     mine: { items: [], total: 0, offset: 0 },
     add: { items: [], total: 0, offset: 0 },
     suggested: { items: [], total: 0, offset: 0 },
@@ -571,78 +685,316 @@
 
   /* ------------------------------------------------------------- add */
 
-  function addCard(item) {
-    const choosing = state.adding === item.sku;
-    const queued = item.choice === "add";
+  const add = { view: "stock", items: [], total: 0, sel: new Map(), open: null, loading: 0 };
+
+  $("add-photos").value = localStorage.getItem("catalogue-photos") === "own" ? "own" : "lojiq";
+
+  function addQuery(more) {
+    // One model at a time comes whole, so "select the model" really selects all of it.
+    const q = new URLSearchParams({ limit: $("add-model").value ? 200 : PAGE, offset: more ? add.items.length : 0, view: add.view });
+    const set = (key, value) => { if (value) q.set(key, value); };
+
+    set("search", $("search-add").value.trim());
+    set("brand", $("add-brand").value);
+    set("model", $("add-model").value);
+    set("category", $("add-category").value);
+    if (add.view === "stock") {
+      set("sort", $("add-sort").value);
+      if ($("add-min").value !== "0") q.set("min_sizes", $("add-min").value);
+      if ($("add-fast").checked) q.set("fast", "1");
+      if ($("add-new").checked) q.set("new", "1");
+    }
+    return q;
+  }
+
+  // Keep the chosen value even when the current filters leave it out.
+  function fillFacet(select, list, all) {
+    const keep = select.value;
+    const options = list.map((f) => '<option value="' + esc(f.name) + '">' + esc(f.name) + " (" + f.n + ")</option>");
+    if (keep && !list.some((f) => f.name === keep)) options.unshift('<option value="' + esc(keep) + '">' + esc(keep) + "</option>");
+    select.innerHTML = '<option value="">' + all + "</option>" + options.join("");
+    select.value = keep;
+  }
+
+  function addTags() {
+    const tags = [];
+    const tag = (label, clear) => tags.push({ label, clear });
+
+    if ($("add-brand").value) tag($("add-brand").value, () => { $("add-brand").value = ""; });
+    if ($("add-model").value) tag($("add-model").value, () => { $("add-model").value = ""; });
+    if ($("add-category").value) tag($("add-category").value === "shoes" ? "Shoes" : "Clothing", () => { $("add-category").value = ""; });
+    if (add.view === "stock") {
+      if ($("add-min").value !== "0") tag($("add-min").value + "+ sizes", () => { $("add-min").value = "0"; });
+      if ($("add-fast").checked) tag("Ships in 48h", () => { $("add-fast").checked = false; });
+      if ($("add-new").checked) tag("New at Lojiq (14 days)", () => { $("add-new").checked = false; });
+    }
+
+    add.tags = tags;
+    $("add-tags").innerHTML = tags.map((t, i) => '<span class="tag">' + esc(t.label) + '<button type="button" data-untag="' + i + '" aria-label="Remove filter">&times;</button></span>').join("");
+    $("add-filters-btn").textContent = "Filters" + (tags.length ? " · " + tags.length : "");
+  }
+
+  const queued = (item) => item.choice === "add" && item.choice_status !== "failed";
+
+  function addRow(item) {
+    const selected = add.sel.has(item.sku);
+    const sub = [];
+
+    if (add.view === "trending" && item.rank) sub.push("#" + item.rank);
+    sub.push(esc(item.sku));
+    /*
+      The push makes a page only for stock that ships in 48h (consignmentRun
+      choiceOutcomes): anything else waits until such a pair comes in.
+    */
+    if (queued(item)) {
+      sub.push('<span class="queued">' + (item.choice_status === "done" ? "Added"
+        : item.sizes_48h ? "Queued — in your shop within half an hour"
+        : "Queued — created once we hold a pair that ships in 48h") + "</span>");
+    }
+    else if (item.estimate) sub.push('<span class="flag">We source it</span>');
+    else if (item.is_new) sub.push('<span class="flag">New at Lojiq</span>');
+
+    const count = (n) => n ? String(n) : '<span class="dim">—</span>';
+    const money = (v, guess) => v === null || v === undefined ? '<span class="dim">—</span>' : (guess ? '<span class="dim">≈ ' + euro(v) + "</span>" : euro(v));
 
     return (
-      '<div class="card" data-sku="' + esc(item.sku) + '">' +
-        '<div class="head">' +
-          (item.picture ? '<img src="' + esc(item.picture) + '" alt="" loading="lazy">' : '<span class="blank"></span>') +
-          '<span class="what">' +
-            "<strong>" + esc(item.name || item.sku) + "</strong>" +
-            '<span class="sub">' + esc(item.sku) + (item.brand ? " · " + esc(item.brand) : "") +
-              " · " + item.sizes + (item.sizes === 1 ? " size" : " sizes") +
-              " · " + item.pairs + (item.pairs === 1 ? " pair" : " pairs") + "</span>" +
-            '<span class="pills">' +
-              (item.is_new ? '<span class="pill new">New</span>' : "") +
-              choicePill(item) +
-            "</span>" +
-          "</span>" +
-          '<span class="side">' +
-            (queued
-              ? '<button class="btn" type="button" data-cancel>Cancel</button>'
-              : '<button class="btn primary" type="button" data-add' + (choosing ? " disabled" : "") + ">Add product</button>") +
-          "</span>" +
-        "</div>" +
-        (choosing
-          ? '<div class="addbox">' +
-              '<span class="hint">Which photos should the product get?</span>' +
-              '<button class="btn primary" type="button" data-photos="lojiq">Lojiq photos — live right away</button>' +
-              '<button class="btn" type="button" data-photos="own">My own photos — created as draft</button>' +
-              '<button class="btn" type="button" data-photos="">Never mind</button>' +
-            "</div>"
-          : "") +
+      '<div class="grow gitem' + (selected ? " sel" : "") + (add.open === item.sku ? " open" : "") + '" data-sku="' + esc(item.sku) + '">' +
+        '<label class="cb"><input type="checkbox" data-pick' + (selected ? " checked" : "") + (queued(item) ? " disabled" : "") + ' aria-label="Select ' + esc(item.name) + '"></label>' +
+        (item.picture ? '<img src="' + esc(item.picture) + '" alt="" loading="lazy">' : '<span class="blank"></span>') +
+        '<div style="min-width:0"><button class="name" type="button" data-open>' + esc(item.name) + "</button>" +
+          '<div class="sub">' + sub.join(" · ") + "</div></div>" +
+        '<span class="num">' + count(item.sizes_48h) + "</span>" +
+        '<span class="num">' + count(item.sizes_slow) + "</span>" +
+        '<span class="num">' + money(item.lojiq_from, item.estimate) + "</span>" +
+        '<span class="num">' + money(item.selling_from, item.estimate) + "</span>" +
       "</div>"
     );
   }
 
-  function drawAdd() {
-    const { items, total } = state.add;
+  const countModel = (items, model) => items.filter((i) => i.model === model).length;
 
-    $("count-add").textContent = total ? total + (total === 1 ? " style" : " styles") : "";
+  function drawAdd() {
+    const { items, total } = add;
+    const grouped = add.view === "stock";
+    let html = "", model = null;
+
+    items.forEach((item, i) => {
+      if (grouped && (item.model || "") !== model) {
+        const name = item.model || "Other models";
+        const block = [];
+        for (let j = i; j < items.length && (items[j].model || "") === (item.model || ""); j += 1) block.push(items[j]);
+        const pickable = block.filter((b) => !queued(b));
+        const all = pickable.length > 0 && pickable.every((b) => add.sel.has(b.sku));
+        const total = item.model_count || block.length;
+        html +=
+          '<div class="grow gmodel" data-model="' + esc(item.model || "") + '">' +
+            '<label class="cb"><input type="checkbox" data-pickmodel' + (all ? " checked" : "") + (pickable.length ? "" : " disabled") + ' aria-label="Select the ' + esc(name) + ' products shown"></label>' +
+            '<span class="label"><strong>' + esc(name) + "</strong> <span>· " + total + (total === 1 ? " product" : " products") + "</span></span>" +
+          "</div>";
+      }
+      model = item.model || "";
+      html += addRow(item);
+      const next = items[i + 1];
+      if (grouped && item.model && !$("add-model").value && (!next || next.model !== item.model) && item.model_count > countModel(items, item.model)) {
+        html += '<div class="grow gmore"><span></span><span></span><button class="linkbtn" type="button" data-showmodel="' + esc(item.model) + '">Show all ' + item.model_count + " " + esc(item.model) + " &rarr;</button></div>";
+      }
+    });
 
     $("rows-add").innerHTML = items.length
-      ? items.map(addCard).join("") +
-        (total > items.length
-          ? '<div class="more"><button class="btn" type="button" data-more="add">Show more (' + (total - items.length) + " to go)</button></div>"
-          : "")
-      : '<p class="empty">' +
-        ($("search-add").value.trim() || $("new-only").checked
-          ? "Nothing matches that."
-          : "You already carry everything we hold.") +
-        "</p>";
+      ? html + (add.listed > items.length ? '<div class="more" style="padding:12px 0"><button class="btn" type="button" data-more>Show more</button></div>' : "")
+      : '<p class="empty">' + (add.tags.length || $("search-add").value.trim() ? "Nothing matches these filters." : add.view === "trending" ? "No trend list for your shop yet." : "You already carry everything we hold.") + "</p>";
+
+    $("add-count").textContent = total ? "· " + total.toLocaleString("nl-NL") : "";
+    const pickable = items.filter((i) => !queued(i));
+    $("add-all").checked = pickable.length > 0 && pickable.every((i) => add.sel.has(i.sku));
+    drawSelbar();
+  }
+
+  function drawSelbar() {
+    const n = add.sel.size;
+    $("add-selbar").hidden = n === 0 || state.tab !== "add";
+    if (!n) return;
+    const sizes = [...add.sel.values()].reduce((t, i) => t + (i.sizes_48h || 0) + (i.sizes_slow || 0), 0);
+    $("selbar-label").textContent = n + (n === 1 ? " product" : " products") + " selected" + (sizes ? " · " + sizes + " sizes in Lojiq Stock" : "");
+    $("selbar-add").textContent = "Add " + n + (n === 1 ? " product" : " products");
   }
 
   async function loadAdd(more = false) {
-    const query = new URLSearchParams({ limit: PAGE, offset: more ? state.add.items.length : 0 });
-    const search = $("search-add").value.trim();
-
-    if (search) query.set("search", search);
-    if ($("new-only").checked) query.set("new", "1");
+    const ticket = ++add.loading;
+    addTags();
+    if (!more) $("rows-add").innerHTML = '<p class="loading">Loading&hellip;</p>';
 
     try {
-      const answer = await api("/api/catalogue/add?" + query);
+      const answer = await api("/api/catalogue/add?" + addQuery(more));
+      if (ticket !== add.loading) return;
 
-      state.add.total = Number(answer.total) || 0;
-      state.add.items = more ? state.add.items.concat(answer.items || []) : (answer.items || []);
-      $("n-add").textContent = state.add.total || "";
-
+      add.total = Number(answer.total) || 0;
+      add.listed = Number(answer.listed ?? answer.total) || 0;
+      add.items = more ? add.items.concat(answer.items || []) : (answer.items || []);
+      fillFacet($("add-brand"), answer.brands || [], "All brands");
+      fillFacet($("add-model"), answer.models || [], "All models");
       drawAdd();
     } catch (err) {
-      $("rows-add").innerHTML = problemHtml(err);
+      if (ticket === add.loading) $("rows-add").innerHTML = problemHtml(err);
     }
   }
+
+  async function openProduct(sku) {
+    const item = add.items.find((i) => i.sku === sku);
+    if (!item) return;
+
+    add.open = sku;
+    document.body.classList.add("drawer-open");
+    drawAdd();
+    $("drawer-name").textContent = item.name;
+    $("drawer-sku").textContent = item.sku + (item.brand ? " · " + item.brand : "");
+    $("add-drawer").hidden = false;
+
+    const picture = item.picture ? '<img src="' + esc(item.picture) + '" alt="">' : "";
+
+    if (item.estimate) {
+      $("drawer-body").innerHTML = picture +
+        '<p class="lead2">Not in Lojiq Stock yet. Every size gets a price from the market' +
+        (item.lojiq_from ? " (from about " + euro(item.lojiq_from) + ")" : "") +
+        " plus your margins, and we source the pair when it sells.</p>";
+      return;
+    }
+
+    $("drawer-body").innerHTML = picture + '<p class="loading">Loading&hellip;</p>';
+
+    try {
+      const answer = await api("/api/catalogue/add/sizes?sku=" + encodeURIComponent(sku));
+      if (add.open !== sku) return;
+
+      $("drawer-body").innerHTML = picture +
+        '<p class="lead2">Every size with Lojiq Stock shows as in stock in your shop, with its delivery time.</p>' +
+        "<table><thead><tr><th>Size</th><th>Lojiq Stock</th><th class=\"num\">Lojiq price</th><th class=\"num\">Selling price</th></tr></thead><tbody>" +
+        (answer.sizes || []).map((s) =>
+          "<tr><td class=\"sizecell\">" + esc(s.size) + "</td>" +
+          "<td>" + s.pairs + (s.pairs === 1 ? " pair" : " pairs") + ' · <span class="' + (s.delivery === "48h" ? "yes" : "no") + '">' + esc(s.delivery) + "</span></td>" +
+          '<td class="num">' + euro(s.lojiq_price) + "</td>" +
+          '<td class="num">' + euro(s.selling_price) + "</td></tr>"
+        ).join("") +
+        "</tbody></table>" +
+        '<p class="note">The selling price is set once when you add the product. After that your prices are yours, unless you choose Lojiq pricing or Autopricing.</p>';
+    } catch (err) {
+      $("drawer-body").innerHTML = picture + problemHtml(err);
+    }
+  }
+
+  function closeProduct() {
+    add.open = null;
+    document.body.classList.remove("drawer-open");
+    $("add-drawer").hidden = true;
+    drawAdd();
+  }
+
+  $("add-view").addEventListener("click", (event) => {
+    const button = event.target.closest("[data-view]");
+    if (!button || button.dataset.view === add.view) return;
+
+    add.view = button.dataset.view;
+    for (const b of $("add-view").querySelectorAll("[data-view]")) b.setAttribute("aria-pressed", String(b === button));
+    for (const el of document.querySelectorAll("#tab-add .stockonly")) el.hidden = add.view !== "stock";
+    $("add-sort").hidden = add.view !== "stock";
+    $("add-trendnote").hidden = add.view !== "trending";
+    $("add-brand").value = "";
+    $("add-model").value = "";
+    add.sel.clear();
+    if (add.open) closeProduct();
+    loadAdd();
+  });
+
+  $("add-filters-btn").addEventListener("click", () => {
+    const box = $("add-filters");
+    box.hidden = !box.hidden;
+    $("add-filters-btn").setAttribute("aria-expanded", String(!box.hidden));
+  });
+
+  for (const id of ["add-brand", "add-model", "add-category", "add-min", "add-fast", "add-new", "add-sort"]) {
+    $(id).addEventListener("change", () => loadAdd());
+  }
+
+  $("add-photos").addEventListener("change", (event) => localStorage.setItem("catalogue-photos", event.target.value));
+
+  $("add-tags").addEventListener("click", (event) => {
+    const button = event.target.closest("[data-untag]");
+    if (!button) return;
+    add.tags[Number(button.dataset.untag)]?.clear();
+    loadAdd();
+  });
+
+  $("add-all").addEventListener("change", (event) => {
+    for (const item of add.items) {
+      if (queued(item)) continue;
+      if (event.target.checked) add.sel.set(item.sku, item); else add.sel.delete(item.sku);
+    }
+    drawAdd();
+  });
+
+  $("rows-add").addEventListener("click", (event) => {
+    if (event.target.closest("[data-more]")) return loadAdd(true);
+
+    const showModel = event.target.closest("[data-showmodel]");
+    if (showModel) {
+      $("add-model").value = showModel.dataset.showmodel;
+      if (!$("add-model").value) $("add-model").add(new Option(showModel.dataset.showmodel, showModel.dataset.showmodel, true, true));
+      window.scrollTo({ top: 0 });
+      return loadAdd();
+    }
+
+    const modelRow = event.target.closest("[data-model]");
+    if (modelRow && event.target.closest("[data-pickmodel]")) {
+      const block = add.items.filter((i) => (i.model || "") === modelRow.dataset.model && !queued(i));
+      for (const item of block) {
+        if (event.target.checked) add.sel.set(item.sku, item); else add.sel.delete(item.sku);
+      }
+      return drawAdd();
+    }
+
+    const row = event.target.closest(".gitem");
+    if (!row) return;
+    const item = add.items.find((i) => i.sku === row.dataset.sku);
+
+    if (event.target.closest("[data-pick]")) {
+      if (event.target.checked) add.sel.set(item.sku, item); else add.sel.delete(item.sku);
+      return drawAdd();
+    }
+
+    if (event.target.closest("[data-open]")) openProduct(item.sku);
+  });
+
+  $("drawer-close").addEventListener("click", closeProduct);
+  document.addEventListener("keydown", (event) => { if (event.key === "Escape" && add.open) closeProduct(); });
+
+  $("selbar-clear").addEventListener("click", () => { add.sel.clear(); drawAdd(); });
+
+  $("selbar-add").addEventListener("click", async (event) => {
+    const button = event.currentTarget;
+    const photos = $("add-photos").value;
+    const skus = [...add.sel.keys()];
+    const waiting = [...add.sel.values()].filter((i) => !i.sizes_48h).length;
+    button.disabled = true;
+
+    try {
+      await api("/api/catalogue/choose-many", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ skus, photos })
+      });
+
+      say(skus.length + (skus.length === 1 ? " product" : " products") + " queued. " +
+        (photos === "own" ? "Created as draft without photos, " : "Created with Lojiq photos, ") +
+        "in your shop within half an hour." +
+        (waiting ? " " + waiting + " without 48h stock wait until we hold a pair that ships in 48h." : ""));
+      add.sel.clear();
+      await loadAdd();
+    } catch (err) {
+      say(err.message === "LOGIN" ? "Please log in again first." : err.message);
+    } finally {
+      button.disabled = false;
+    }
+  });
 
   /* -------------------------------------------------------- suggested */
 
@@ -796,7 +1148,9 @@
     $("tab-suggested").hidden = state.tab !== "suggested";
     $("tab-autopricing").hidden = state.tab !== "autopricing";
 
-    if (state.tab === "add" && !state.add.loaded) { state.add.loaded = true; loadAdd(); }
+    if (state.tab === "mine" && !state.mine.loaded) { state.mine.loaded = true; loadMine(); }
+    if (state.tab !== "add" && add.open) closeProduct();
+    drawSelbar();
     if (state.tab === "suggested" && !state.suggested.loaded) { state.suggested.loaded = true; loadSuggested(); }
     if (state.tab === "autopricing" && !ap.loaded) { ap.loaded = true; loadAp(); }
   });
@@ -885,38 +1239,6 @@
     if (row && event.target.closest("[data-amount]")) row.querySelector("[data-save]").disabled = false;
   });
 
-  $("rows-add").addEventListener("click", async (event) => {
-    if (event.target.closest('[data-more="add"]')) return loadAdd(true);
-
-    const card = event.target.closest(".card");
-    if (!card) return;
-
-    const sku = card.dataset.sku;
-
-    if (event.target.closest("[data-add]")) {
-      state.adding = sku;
-      drawAdd();
-      return;
-    }
-
-    const photos = event.target.closest("[data-photos]");
-
-    if (photos) {
-      state.adding = null;
-
-      if (!photos.dataset.photos) { drawAdd(); return; }
-
-      if (await choose(sku, "add", photos.dataset.photos, photos)) await loadAdd();
-      else drawAdd();
-
-      return;
-    }
-
-    const cancel = event.target.closest("[data-cancel]");
-
-    if (cancel && await choose(sku, "none", null, cancel)) await loadAdd();
-  });
-
   $("rows-suggested").addEventListener("click", async (event) => {
     if (event.target.closest('[data-more="suggested"]')) return loadSuggested(true);
 
@@ -966,19 +1288,10 @@
 
   $("status").addEventListener("change", () => loadMine());
   $("ours").addEventListener("change", () => loadMine());
-  $("new-only").addEventListener("change", () => loadAdd());
 
-  loadMine();
+  loadAdd();
 
-  // The count on the second tab, without drawing it yet.
-  api("/api/catalogue/add?limit=1").then((answer) => { $("n-add").textContent = answer.total || ""; }).catch(() => {});
-
-  // The Suggested tab only for a store that gets a weekly trend list.
-  api("/api/catalogue/suggested?limit=1").then((answer) => {
-    if (!answer.total && !answer.suggested_at) return;
-    $("tab-btn-suggested").hidden = false;
-    $("n-suggested").textContent = answer.total || "";
-  }).catch(() => {});
+  // The weekly trend list is the Trending view of Add products now; the old Suggested tab stays hidden.
   /* ------------------------------------------------------------ autopricing */
 
   const ap = { items: [], total: 0, live: 0, bands: [], selected: new Set(), open: new Set(), loaded: false };
