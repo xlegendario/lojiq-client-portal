@@ -195,8 +195,10 @@ export function query(items, opts) {
       "show all" - otherwise the biggest model fills the whole page.
     */
     const cap = opts.model ? Infinity : Number(opts.perModel) || 5;
-    ordered = [...blocks.values()]
-      .flatMap((block) => block.slice(0, cap).map((item) => ({ ...item, model_count: block.length })))
+    // Models the store opened in place ("Show all") come whole.
+    const open = new Set([].concat(opts.expand || []).map(String));
+    ordered = [...blocks.entries()]
+      .flatMap(([model, block]) => block.slice(0, open.has(model) ? Infinity : cap).map((item) => ({ ...item, model_count: block.length })))
       .concat(rest.map((item) => ({ ...item, model_count: rest.length })));
   }
 

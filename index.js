@@ -2295,6 +2295,7 @@ app.get("/api/catalogue/add", async (req, res) => {
       minSizes: Number(req.query.min_sizes) || 0,
       sort: trending ? "popular" : asText(req.query.sort) || "popular",
       group: !trending,
+      expand: req.query.expand,
       ...{ limit: req.query.limit, offset: req.query.offset }
     });
 
@@ -2309,6 +2310,62 @@ app.get("/api/catalogue/add", async (req, res) => {
   } catch (err) {
     console.error("Failed to read what can be added:", err);
     res.status(500).json({ error: "Could not read our stock", details: err.message });
+  }
+});
+
+/*
+ * Does the store sell its own products when they are out of stock? The
+ * default of the "Sell without stock" switch on Add products.
+ *
+ * Shopify keeps that per variant, so the newest hundred variants without a
+ * level on our location are read and the majority decides - the same rule
+ * the push uses (shopify-active-product-sync storeState.js). Kept for half
+ * an hour per store; null when it cannot be read.
+ */
+const shopPolicyCache = new Map();
+
+async function shopSellsWithoutStock(merchantId) {
+  const hit = shopPolicyCache.get(merchantId);
+  if (hit && Date.now() - hit.at < 30 * 60 * 1000) return hit.value;
+
+  const fields = await merchantFieldsFor(merchantId);
+  const domain = asText(fields["Shopify Store URL"]).replace(/^https?:\/\//i, "").replace(/\/.*$/, "");
+  const token = asText(fields["Shopify Token"]);
+  const location = asText(fields["Shopify Location ID"]);
+  let value = null;
+
+  if (domain && token && location) {
+    const ours = location.startsWith("gid://") ? location : `gid://shopify/Location/${location}`;
+    const response = await fetch(`https://${domain}/admin/api/2026-01/graphql.json`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Shopify-Access-Token": token },
+      body: JSON.stringify({
+        query: `query($ours: ID!) { productVariants(first: 100, sortKey: ID, reverse: true) { nodes { inventoryPolicy inventoryItem { tracked ours: inventoryLevel(locationId: $ours) { id } } } } }`,
+        variables: { ours }
+      })
+    }).catch(() => null);
+    const body = await response?.json().catch(() => null);
+    const own = (body?.data?.productVariants?.nodes || []).filter((v) => !v.inventoryItem?.ours);
+
+    if (own.length) {
+      const sells = own.filter((v) => v.inventoryPolicy === "CONTINUE" || v.inventoryItem?.tracked === false).length;
+      value = sells * 2 > own.length;
+    }
+  }
+
+  shopPolicyCache.set(merchantId, { value, at: Date.now() });
+  return value;
+}
+
+app.get("/api/catalogue/shop-policy", async (req, res) => {
+  try {
+    const merchantId = await shelfMerchantId(req, res);
+
+    if (!merchantId) return;
+
+    res.json({ ok: true, sells_without_stock: await shopSellsWithoutStock(merchantId) });
+  } catch (err) {
+    res.json({ ok: true, sells_without_stock: null });
   }
 });
 

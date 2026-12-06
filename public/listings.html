@@ -171,7 +171,14 @@
   .segbox { display: inline-flex; gap: 2px; padding: 3px; border-radius: 10px; background: var(--panel); border: 1px solid var(--border); }
   .seg { height: 28px; padding: 0 12px; border-radius: 7px; border: 0; background: transparent; color: var(--muted); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
   .seg[aria-pressed="true"] { background: var(--border); color: var(--text); }
-  .photos { display: inline-flex; gap: 8px; align-items: center; color: var(--muted); font-size: 13px; margin-left: auto; }
+  .switches { display: inline-flex; gap: 16px; align-items: center; margin-left: auto; }
+  .switch { display: inline-flex; gap: 8px; align-items: center; color: var(--text); font-size: 13px; cursor: pointer; white-space: nowrap; }
+  .switch input { position: absolute; opacity: 0; width: 0; height: 0; }
+  .switch .knob { position: relative; width: 34px; height: 20px; border-radius: 99px; background: #3A3A42; transition: background .15s; flex: 0 0 34px; }
+  .switch .knob::after { content: ""; position: absolute; top: 3px; left: 3px; width: 14px; height: 14px; border-radius: 50%; background: #fff; transition: transform .15s; }
+  .switch input:checked + .knob { background: var(--primary); }
+  .switch input:checked + .knob::after { transform: translateX(14px); }
+  .switch input:focus-visible + .knob { outline: 2px solid var(--primary-soft); outline-offset: 2px; }
   .filterbox { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-end; padding: 12px 14px; margin: -4px 0 12px; background: var(--panel); border: 1px solid var(--border); border-radius: 11px; }
   .filterbox label:not(.check) { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
   .filterbox label.check { height: 36px; color: var(--text); }
@@ -182,7 +189,7 @@
   .trendnote { margin: 0 0 12px; padding: 10px 12px; border-radius: 10px; background: var(--panel); border: 1px solid var(--border); font-size: 13px; color: #B9B9C2; }
   .trendnote strong { color: var(--text); }
   .table { border: 1px solid var(--border); border-radius: 11px; overflow: hidden; }
-  .grow { display: grid; grid-template-columns: 24px 36px minmax(0, 1fr) 56px 64px 118px 128px; gap: 12px; align-items: center; padding: 0 12px; }
+  .grow { display: grid; grid-template-columns: 24px 40px minmax(0, 1fr) 56px 64px 118px 128px; gap: 12px; align-items: center; padding: 0 12px; }
   .ghead { height: 38px; background: var(--panel); border-bottom: 1px solid var(--border); color: var(--muted); font-size: 12px; font-weight: 600; }
   .gmodel { height: 34px; background: #0D0D10; border-bottom: 1px solid #1F1F24; font-size: 12.5px; }
   .gmodel .label { grid-column: 2 / -1; }
@@ -193,7 +200,7 @@
   .gitem { min-height: 58px; border-bottom: 1px solid #1A1A1F; }
   .gitem.sel { background: #111925; }
   .gitem.open { background: var(--panel-2); box-shadow: inset 3px 0 0 var(--primary); }
-  .gitem img, .gitem .blank { width: 36px; height: 45px; border-radius: 6px; object-fit: contain; background: #EDEDED; }
+  .gitem img, .gitem .blank { width: 40px; height: 40px; border-radius: 6px; object-fit: contain; background: #EDEDED; }
   .gitem .name { background: none; border: 0; padding: 0; color: var(--text); font: inherit; font-weight: 600; cursor: pointer; text-align: left; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block; }
   .gitem .name:hover { color: var(--primary-soft); }
   .gitem .sub .flag { color: var(--primary-soft); }
@@ -211,9 +218,9 @@
   .selbar strong { flex: 1 1 200px; font-size: 13.5px; }
   @media (min-width: 900px) { .drawer-open .selbar { left: calc((100% - 420px) / 2); width: min(600px, calc(100% - 460px)); } }
   @media (max-width: 760px) {
-    .grow { grid-template-columns: 24px 36px minmax(0, 1fr) 44px 92px; }
+    .grow { grid-template-columns: 24px 40px minmax(0, 1fr) 44px 92px; }
     .grow > :nth-child(5), .grow > :nth-child(6) { display: none; }
-    .photos { margin-left: 0; }
+    .switches { margin-left: 0; }
   }
 
   @media (max-width: 680px) {
@@ -276,19 +283,14 @@
           <option value="new">New at Lojiq</option>
           <option value="price">Lowest price</option>
         </select>
-        <label class="photos">Photos for new products
-          <select class="select" id="add-photos">
-            <option value="lojiq">Lojiq photos</option>
-            <option value="own">My own photos (draft)</option>
-          </select>
-        </label>
-        <label class="photos" title="Sizes we hold no pair of: can your customer still order them? Then we source the pair.">Sizes without stock
-          <select class="select" id="add-oos">
-            <option value="shop">Like my shop</option>
-            <option value="yes">Can be ordered</option>
-            <option value="no">Sold out</option>
-          </select>
-        </label>
+        <div class="switches">
+          <label class="switch" title="On: new products get Lojiq photos. Off: they are made as a draft for your own photos.">
+            <input type="checkbox" id="add-photos" checked><span class="knob"></span>Lojiq photos
+          </label>
+          <label class="switch" title="On: sizes we hold no pair of can still be ordered, and we source the pair. Off: they show as sold out.">
+            <input type="checkbox" id="add-oos"><span class="knob"></span>Sell without stock
+          </label>
+        </div>
       </div>
       <div class="filterbox" id="add-filters" hidden>
         <label>Brand <select class="select" id="add-brand"><option value="">All brands</option></select></label>
@@ -692,17 +694,37 @@
 
   /* ------------------------------------------------------------- add */
 
-  const add = { view: "stock", items: [], total: 0, sel: new Map(), open: null, loading: 0, slowPages: false };
+  const add = { view: "stock", items: [], total: 0, sel: new Map(), open: null, loading: 0, slowPages: false, expanded: new Set() };
+
+  // Open or close one model in place, keeping the rows already on screen.
+  async function setExpanded(model, open) {
+    if (open) add.expanded.add(model); else add.expanded.delete(model);
+    const count = add.items.find((i) => i.model === model)?.model_count || 0;
+    await loadAdd(false, add.items.length + (open ? count : 0));
+  }
 
   // Whether the push can make this product's page now (see the queued text).
   const canMake = (item) => item.sizes_48h > 0 || (add.slowPages && item.sizes_slow > 0);
 
-  $("add-photos").value = localStorage.getItem("catalogue-photos") === "own" ? "own" : "lojiq";
-  $("add-oos").value = ["yes", "no"].includes(localStorage.getItem("catalogue-oos")) ? localStorage.getItem("catalogue-oos") : "shop";
+  $("add-photos").checked = localStorage.getItem("catalogue-photos") !== "own";
 
-  function addQuery(more) {
-    // One model at a time comes whole, so "select the model" really selects all of it.
-    const q = new URLSearchParams({ limit: $("add-model").value ? 200 : PAGE, offset: more ? add.items.length : 0, view: add.view });
+  /*
+    Sell without stock starts as the store's own products do (read from its
+    Shopify), unless it flipped the switch here before.
+  */
+  const oosSaved = localStorage.getItem("catalogue-oos");
+  if (oosSaved === "yes" || oosSaved === "no") $("add-oos").checked = oosSaved === "yes";
+  else api("/api/catalogue/shop-policy").then((answer) => { $("add-oos").checked = answer.sells_without_stock === true; }).catch(() => {});
+
+  function addQuery(more, keep = 0) {
+    /*
+      One model at a time comes whole, so "select the model" really selects
+      all of it. keep: reload at least this many rows, so a model opened in
+      place does not throw the list back to its first page.
+    */
+    const limit = $("add-model").value ? 200 : Math.min(200, Math.max(PAGE, keep));
+    const q = new URLSearchParams({ limit, offset: more ? add.items.length : 0, view: add.view });
+    for (const model of add.expanded) q.append("expand", model);
     const set = (key, value) => { if (value) q.set(key, value); };
 
     set("search", $("search-add").value.trim());
@@ -809,8 +831,12 @@
       model = item.model || "";
       html += addRow(item);
       const next = items[i + 1];
-      if (grouped && item.model && !$("add-model").value && (!next || next.model !== item.model) && item.model_count > countModel(items, item.model)) {
-        html += '<div class="grow gmore"><span></span><span></span><button class="linkbtn" type="button" data-showmodel="' + esc(item.model) + '">Show all ' + item.model_count + " " + esc(item.model) + " &rarr;</button></div>";
+      if (grouped && item.model && !$("add-model").value && (!next || next.model !== item.model)) {
+        if (item.model_count > countModel(items, item.model)) {
+          html += '<div class="grow gmore"><span></span><span></span><button class="linkbtn" type="button" data-showmodel="' + esc(item.model) + '">Show all ' + item.model_count + " " + esc(item.model) + " &darr;</button></div>";
+        } else if (add.expanded.has(item.model) && item.model_count > 5) {
+          html += '<div class="grow gmore"><span></span><span></span><button class="linkbtn" type="button" data-lessmodel="' + esc(item.model) + '">Show less &uarr;</button></div>';
+        }
       }
     });
 
@@ -833,13 +859,13 @@
     $("selbar-add").textContent = "Add " + n + (n === 1 ? " product" : " products");
   }
 
-  async function loadAdd(more = false) {
+  async function loadAdd(more = false, keep = 0) {
     const ticket = ++add.loading;
     addTags();
-    if (!more) $("rows-add").innerHTML = '<p class="loading">Loading&hellip;</p>';
+    if (!more && !keep) $("rows-add").innerHTML = '<p class="loading">Loading&hellip;</p>';
 
     try {
-      const answer = await api("/api/catalogue/add?" + addQuery(more));
+      const answer = await api("/api/catalogue/add?" + addQuery(more, keep));
       if (ticket !== add.loading) return;
 
       add.slowPages = Boolean(answer.slow_pages);
@@ -930,8 +956,8 @@
     $(id).addEventListener("change", () => loadAdd());
   }
 
-  $("add-photos").addEventListener("change", (event) => localStorage.setItem("catalogue-photos", event.target.value));
-  $("add-oos").addEventListener("change", (event) => localStorage.setItem("catalogue-oos", event.target.value));
+  $("add-photos").addEventListener("change", (event) => localStorage.setItem("catalogue-photos", event.target.checked ? "lojiq" : "own"));
+  $("add-oos").addEventListener("change", (event) => localStorage.setItem("catalogue-oos", event.target.checked ? "yes" : "no"));
 
   $("add-tags").addEventListener("click", (event) => {
     const button = event.target.closest("[data-untag]");
@@ -948,22 +974,28 @@
     drawAdd();
   });
 
-  $("rows-add").addEventListener("click", (event) => {
+  $("rows-add").addEventListener("click", async (event) => {
     if (event.target.closest("[data-more]")) return loadAdd(true);
 
     const showModel = event.target.closest("[data-showmodel]");
-    if (showModel) {
-      $("add-model").value = showModel.dataset.showmodel;
-      if (!$("add-model").value) $("add-model").add(new Option(showModel.dataset.showmodel, showModel.dataset.showmodel, true, true));
-      window.scrollTo({ top: 0 });
-      return loadAdd();
-    }
+    if (showModel) return setExpanded(showModel.dataset.showmodel, true);
+
+    const lessModel = event.target.closest("[data-lessmodel]");
+    if (lessModel) return setExpanded(lessModel.dataset.lessmodel, false);
 
     const modelRow = event.target.closest("[data-model]");
     if (modelRow && event.target.closest("[data-pickmodel]")) {
-      const block = add.items.filter((i) => (i.model || "") === modelRow.dataset.model && !queued(i));
+      const name = modelRow.dataset.model;
+      const checked = event.target.checked;
+
+      // Selecting a model selects all of it: open it first when only part is shown.
+      if (checked && name && !$("add-model").value && (add.items.find((i) => i.model === name)?.model_count || 0) > countModel(add.items, name)) {
+        await setExpanded(name, true);
+      }
+
+      const block = add.items.filter((i) => (i.model || "") === name && !queued(i));
       for (const item of block) {
-        if (event.target.checked) add.sel.set(item.sku, item); else add.sel.delete(item.sku);
+        if (checked) add.sel.set(item.sku, item); else add.sel.delete(item.sku);
       }
       return drawAdd();
     }
@@ -987,8 +1019,8 @@
 
   $("selbar-add").addEventListener("click", async (event) => {
     const button = event.currentTarget;
-    const photos = $("add-photos").value;
-    const withoutStock = $("add-oos").value;
+    const photos = $("add-photos").checked ? "lojiq" : "own";
+    const withoutStock = $("add-oos").checked ? "yes" : "no";
     const skus = [...add.sel.keys()];
     const waiting = [...add.sel.values()].filter((i) => !canMake(i)).length;
     button.disabled = true;
