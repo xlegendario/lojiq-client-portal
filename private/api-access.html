@@ -469,6 +469,20 @@
         updated_at: "2026-09-05T14:00:00.000Z"
       };
 
+      const SAMPLE_CATALOG_ITEM = {
+        id: "RFo1NDg1LTYxMnw0Mg",
+        sku: "DZ5485-612",
+        size: "42",
+        product_name: "Jordan 1 Retro High OG Chicago Lost and Found",
+        brand: "Jordan",
+        image_url: "https://images.stockx.com/images/Air-Jordan-1-Retro-High-OG-Chicago-Reimagined-Product.jpg",
+        price: 185,
+        currency: "EUR",
+        taxation: "MARGIN",
+        quantity: 2,
+        delivery_time: "1-2 business days"
+      };
+
       const PAGINATION = { current_page: 1, per_page: 50, total: 1, last_page: 1, has_more_pages: false };
 
       /*
@@ -638,6 +652,60 @@
             ["want_to_buy.shipped", "The parcel is on its way to you", "Use tracking_url"],
             ["want_to_buy.delivered", "The pair is delivered", ""],
             ["want_to_buy.cancelled", "The want-to-buy was cancelled", ""],
+            ["want_to_buy.updated", "Anything else changed, such as the tracking number", "Check changes"]
+          ]
+        },
+        {
+          id: "buying",
+          title: "Buy From Our Stock",
+          intro: "For selling our stock in your own shop. Pull our catalogue, show it to your customers, and send us an order the moment one of them buys. We check the pair live and reserve it for you.",
+          flow: [
+            { title: "Pull the catalogue", text: "Every 15 minutes is plenty. Store each item's id: it stays the same between pulls.", call: "GET /catalog" },
+            { title: "Your customer buys", text: "Send us the id of the item. We check live whether the pair is still there and buy it for you at the catalogue price.", call: "POST /orders", status: "is_open: true" },
+            { title: "Out of stock?", text: "If the pair sold in the meantime you get 409 out_of_stock straight away, so you can tell your customer.", status: "409 out_of_stock" },
+            { title: "The seller confirms", text: "The pair is reserved for you and invoice_amount tells you what you pay.", event: "want_to_buy.filled", status: "fulfillment_status: Allocated" },
+            { title: "On its way", text: "The pair is shipped to you and tracking starts.", event: "want_to_buy.shipped", status: "shipping_status: Shipped" },
+            { title: "Delivered", text: "You have the pair.", event: "want_to_buy.delivered", status: "shipping_status: Delivered" }
+          ],
+          sections: ["Catalog", "Orders"],
+          object: {
+            name: "Catalog item",
+            fields: [
+              ["id", "string", "One SKU in one size. The same in every pull; send it back with POST /orders."],
+              ["sku, size, product_name, brand", "string", "The pair. size is EU, written as 42, 42.5 or 37 1/3."],
+              ["image_url", "string or null", "A product photo, for internal use."],
+              ["price", "number", "What you pay us in EUR. Excluding VAT for VAT0 and VAT21, the full price for MARGIN."],
+              ["currency", "string", "Always EUR."],
+              ["taxation", "string", "MARGIN, VAT0 or VAT21: how the pair is invoiced to you."],
+              ["quantity", "integer", "How many pairs of this SKU and size are available right now."],
+              ["delivery_time", "string", "How long the pair takes to reach you."]
+            ]
+          },
+          statuses: [
+            {
+              field: "POST /orders answer",
+              rows: [
+                ["200", "The pair was there and is bought for you. data.item is the purchase; follow it with GET /orders/{id} or the want-to-buy feed.", "Keep data.item.id."],
+                ["409 out_of_stock", "The pair is no longer available.", "Tell your customer, or offer another size."],
+                ["400", "The id is missing or is not a catalogue id.", "Send the id from GET /catalog."]
+              ]
+            },
+            {
+              field: "fulfillment_status (on the order)",
+              rows: [
+                ["Outsource / Pending", "Bought, waiting for the seller to confirm. is_open is true.", "Nothing, or cancel."],
+                ["Allocated", "The seller confirmed and the pair is reserved for you.", "Nothing."],
+                ["Requested Label / Ready to Ship", "The seller is preparing the parcel.", "Nothing."],
+                ["Fulfilled", "Shipped. From here, follow shipping_status.", "Nothing."],
+                ["Cancelled", "The order is off: you cancelled it, or the seller could not deliver.", "Tell your customer."]
+              ]
+            }
+          ],
+          events: [
+            ["want_to_buy.filled", "The seller confirmed; invoice_amount is known", ""],
+            ["want_to_buy.shipped", "The parcel is on its way to you", "Use tracking_url"],
+            ["want_to_buy.delivered", "The pair is delivered", ""],
+            ["want_to_buy.cancelled", "The order was cancelled", "Tell your customer"],
             ["want_to_buy.updated", "Anything else changed, such as the tracking number", "Check changes"]
           ]
         }
@@ -870,6 +938,78 @@
             "Returns 409 once a seller has filled it or payment is due. That is checked against the current state, not the feed.",
             "Cancelling one that is already cancelled returns 200 with already_cancelled: true."
           ]
+        },
+        {
+          group: "Catalog",
+          id: "catalog-list",
+          method: "GET",
+          path: "/catalog",
+          title: "Our catalogue",
+          text: "Every pair you can buy from us, one item per SKU and size, at your price.",
+          params: [
+            ["page", "query", "No", "integer", ">= 1", "Page number, default 1"],
+            ["per_page", "query", "No", "integer", "1..1000", "Page size, default 500"],
+            ["sku", "query", "No", "string", "exact SKU", "Only this SKU"]
+          ],
+          curl: `curl "${API}/catalog?per_page=1000&page=1" \\\n${curlHeaders()}`,
+          success: { success: true, data: { items: [SAMPLE_CATALOG_ITEM], pagination: { current_page: 1, per_page: 1000, total: 1, last_page: 1, has_more_pages: false } }, meta: { generated_at: "2026-12-06T10:00:00.000Z" } },
+          error: { success: false, message: "Invalid or revoked API key" },
+          notes: [
+            "Walk the pages until has_more_pages is false. An item missing from a full pull is sold out: take it offline.",
+            "The id of an item stays the same between pulls. Store it with the item and send it back when you order.",
+            "price is what you pay us: excluding VAT for VAT0 and VAT21, the full price for MARGIN. taxation says which.",
+            "Prices and stock change all day. Pulling every 15 minutes is fine; more often is not needed, because every order is checked live anyway.",
+            "Your own consigned stock is never in your catalogue."
+          ]
+        },
+        {
+          group: "Orders",
+          id: "order-create",
+          method: "POST",
+          path: "/orders",
+          title: "Order a pair",
+          text: "Send this the moment your customer buys. We check live whether the pair is still there; if it is, it is bought for you at the catalogue price.",
+          params: [
+            ["id", "body", "Yes", "string", "catalogue id", "The id of the item from GET /catalog"],
+            ["reference", "body", "No", "string", "up to 100 characters", "Your own order number. Sending the same one again returns the first order instead of buying twice"]
+          ],
+          curl: `curl -X POST "${API}/orders" \\\n${curlHeaders(` \\\n  -H "Content-Type: application/json"`)} \\\n  -d '${JSON.stringify({ id: SAMPLE_CATALOG_ITEM.id, reference: "#100231" })}'`,
+          success: { success: true, data: { item: { ...SAMPLE_WTB, sku: SAMPLE_CATALOG_ITEM.sku, size: SAMPLE_CATALOG_ITEM.size, product_name: SAMPLE_CATALOG_ITEM.product_name, brand: SAMPLE_CATALOG_ITEM.brand, max_price: null }, price: SAMPLE_CATALOG_ITEM.price, currency: "EUR", taxation: SAMPLE_CATALOG_ITEM.taxation, reference: "#100231" } },
+          error: { success: false, message: "This pair is no longer available", code: "out_of_stock" },
+          notes: [
+            "409 with code out_of_stock: the pair sold since your last pull. Nothing was ordered.",
+            "One pair per call. To order two pairs, call it twice with two references.",
+            "Keep data.item.id. The order is followed like a want-to-buy: GET /orders/{id}, the want-to-buy feed and the want_to_buy webhooks.",
+            "A test key checks the id against the catalogue and answers in the live shape, without ordering anything."
+          ]
+        },
+        {
+          group: "Orders",
+          id: "order-get",
+          method: "GET",
+          path: "/orders/{id}",
+          title: "Get one order",
+          params: [["id", "path", "Yes", "uuid", "", "data.item.id from POST /orders"]],
+          curl: `curl "${API}/orders/3b0c8e52-6a1f-4d7e-9b24-5f8a1c2d3e40" \\\n${curlHeaders()}`,
+          success: { success: true, data: { item: SAMPLE_WTB_SHIPPED } },
+          error: { success: false, message: "Want-to-buy not found" },
+          notes: ["The same as GET /want-to-buys/{id}. To follow all your orders at once, poll GET /want-to-buys with updated_since."]
+        },
+        {
+          group: "Orders",
+          id: "order-cancel",
+          method: "DELETE",
+          path: "/orders/{id}",
+          title: "Cancel an order",
+          text: "When your customer cancels. Possible while the seller has not confirmed yet.",
+          params: [["id", "path", "Yes", "uuid", "", "data.item.id from POST /orders"]],
+          curl: `curl -X DELETE "${API}/orders/3b0c8e52-6a1f-4d7e-9b24-5f8a1c2d3e40" \\\n${curlHeaders()}`,
+          success: { success: true, data: { item: { ...SAMPLE_WTB, is_open: false, purchase_status: "Cancelled", fulfillment_status: "Cancelled", updated_at: "2026-09-03T08:00:00.000Z" } } },
+          error: { success: false, message: "This want-to-buy can no longer be cancelled (Allocated). Contact support." },
+          notes: [
+            "Returns 409 once the seller has confirmed: contact support then.",
+            "Cancelling one that is already cancelled returns 200 with already_cancelled: true."
+          ]
         }
       ];
 
@@ -1000,7 +1140,7 @@ function isGenuineWebhook(rawBody, headers, secret) {
         document.getElementById("tab-docs").innerHTML = `
           <div class="card">
             <h2>${esc(BRAND)} API</h2>
-            <p class="lead">Connect your own systems. The API has two parts; use either or both with the same key.</p>
+            <p class="lead">Connect your own systems. The API has three parts; use any of them with the same key.</p>
 
             <div class="two chapters-overview">
               ${CHAPTERS.map((c) => `
