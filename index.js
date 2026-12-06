@@ -1953,7 +1953,8 @@ async function storePricingFlags(merchantId) {
 
   return {
     price_sync: Boolean(fields["Price Sync?"]),
-    product_sync: Boolean(fields["Product Sync?"])
+    product_sync: Boolean(fields["Product Sync?"]),
+    autopricing: Boolean(fields["Autopricing?"])
   };
 }
 
@@ -2184,10 +2185,137 @@ app.get("/api/catalogue/mine", async (req, res) => {
       storePricingFlags(merchantId)
     ]);
 
-    res.json({ ok: true, ...flags, ...(answer || { total: 0, active: 0, items: [] }) });
+    const page = answer || { total: 0, active: 0, items: [] };
+    page.items = await withPriceModes(merchantId, page.items || [], flags);
+
+    res.json({ ok: true, ...flags, ...page });
   } catch (err) {
     console.error("Failed to read the catalogue:", err);
     res.status(500).json({ error: "Could not read your catalogue", details: err.message });
+  }
+});
+
+/*
+ * How each product on a page of My products is priced, as the store picks it:
+ *
+ *   autopricing  the product is live in autopricing
+ *   shopify      Price Sync is off: the price in Shopify is the store's
+ *   lojiq        every size we price follows our stock price (mode auto)
+ *   custom       every size we price keeps the store's own price
+ *   mixed        some of each - set per size in the side panel
+ *
+ * Only sizes we put a price on (shopify_price set) count: on the others the
+ * store's own Shopify price stands whatever the mode says. A product with
+ * none of those reads as lojiq, which is what it becomes once we hold it.
+ */
+async function withPriceModes(merchantId, items, flags) {
+  if (!items.length) return items;
+
+  const forStore = `merchant_record_id=eq.${encodeURIComponent(merchantId)}`;
+  const inList = (values) => encodeURIComponent(values.map((v) => `"${String(v).replace(/"/g, "")}"`).join(","));
+  const ids = [...new Set(items.map((i) => asText(i.shopify_product_id)).filter(Boolean))];
+  const skus = [...new Set(items.map((i) => catalogueSku(i.sku)).filter(Boolean))];
+
+  const [rows, live] = await Promise.all([
+    flags.price_sync && ids.length
+      ? readAllRows(`store_listings?select=shopify_product_id,price_mode&${forStore}&status=eq.active&shopify_price=not.is.null&shopify_product_id=in.(${inList(ids)})&order=id.asc`)
+      : [],
+    skus.length
+      ? supabaseCall(`autoprice_live?select=sku&${forStore}&sku=in.(${inList(skus)})`).catch(() => [])
+      : []
+  ]);
+
+  const modes = new Map();
+  const priced = new Map();
+  for (const row of rows) {
+    const id = asText(row.shopify_product_id);
+    if (!modes.has(id)) modes.set(id, new Set());
+    modes.get(id).add(asText(row.price_mode) === "auto" ? "lojiq" : "custom");
+    priced.set(id, (priced.get(id) || 0) + 1);
+  }
+
+  const isLive = new Set((live || []).map((r) => catalogueSku(r.sku)));
+
+  return items.map((item) => {
+    const seen = modes.get(asText(item.shopify_product_id));
+    let mode;
+
+    if (isLive.has(catalogueSku(item.sku))) mode = "autopricing";
+    else if (!flags.price_sync) mode = "shopify";
+    else if (!seen || !seen.size) mode = "lojiq";
+    else mode = seen.size > 1 ? "mixed" : [...seen][0];
+
+    return { ...item, price_mode: mode, priced_sizes: priced.get(asText(item.shopify_product_id)) || 0, model: modelFor(item.name) || "" };
+  });
+}
+
+/*
+ * One price mode for one or more products (My products, the select per row
+ * and "Set pricing" for a selection):
+ *
+ *   lojiq        sizes we hold follow our stock price; out of autopricing
+ *   custom       the store's own price stays on every size; out of autopricing
+ *   autopricing  live in autopricing, sizes back on auto so it prices them all
+ *   shopify      out of autopricing (Price Sync off: Shopify is theirs)
+ */
+app.post("/api/catalogue/price-mode", express.json({ limit: "50kb" }), async (req, res) => {
+  try {
+    const merchantId = await shelfMerchantId(req, res);
+
+    if (!merchantId) return;
+
+    const mode = asText(req.body?.mode).toLowerCase();
+    const skus = [...new Set((Array.isArray(req.body?.skus) ? req.body.skus : []).map(catalogueSku).filter(Boolean))].slice(0, 500);
+
+    if (!["lojiq", "custom", "autopricing", "shopify"].includes(mode)) {
+      return res.status(400).json({ error: "mode is lojiq, custom, autopricing or shopify" });
+    }
+    if (!skus.length) return res.status(400).json({ error: "Which products?" });
+
+    const flags = await storePricingFlags(merchantId);
+
+    if ((mode === "lojiq" || mode === "custom") && !flags.price_sync) {
+      return res.status(409).json({ error: "We do not price your shop, so your prices in Shopify stay as they are." });
+    }
+
+    if (mode === "autopricing") {
+      const settings = await autopricingSettings(merchantId);
+      if (!settings) return res.status(403).json({ error: "Autopricing is not switched on for your store." });
+      if (settings.preparing) return res.status(409).json({ error: PREPARING });
+    }
+
+    const forStore = `merchant_record_id=eq.${encodeURIComponent(merchantId)}`;
+
+    for (let i = 0; i < skus.length; i += 200) {
+      const chunk = skus.slice(i, i + 200);
+
+      if (mode === "autopricing") {
+        await supabaseCall("autoprice_live?on_conflict=merchant_record_id,sku", {
+          method: "POST",
+          headers: { Prefer: "resolution=ignore-duplicates,return=minimal" },
+          body: JSON.stringify(chunk.map((sku) => ({ merchant_record_id: merchantId, sku })))
+        });
+      } else {
+        const list = chunk.map((s) => `"${s.replace(/"/g, "")}"`).join(",");
+        await supabaseCall(`autoprice_live?${forStore}&sku=in.(${encodeURIComponent(list)})`, {
+          method: "DELETE",
+          headers: { Prefer: "return=minimal" }
+        });
+      }
+    }
+
+    // The sizes we price: auto for Lojiq pricing and autopricing, own for Custom.
+    if (flags.price_sync && mode !== "shopify") {
+      const sizeMode = mode === "custom" ? "own" : "auto";
+      for (const sku of skus) {
+        await supabaseRpc("store_shelf_set_price", { p_merchant: merchantId, p_sku: sku, p_id: null, p_mode: sizeMode, p_price: null });
+      }
+    }
+
+    res.json({ ok: true, mode, products: skus.length });
+  } catch (err) {
+    console.error("Failed to set a price mode:", err);
+    res.status(500).json({ error: "Could not change the pricing", details: err.message });
   }
 });
 
@@ -2324,28 +2452,35 @@ app.get("/api/catalogue/add", async (req, res) => {
  */
 const shopPolicyCache = new Map();
 
+/* One read of the store's Shopify Admin API; null when it cannot be read. */
+async function shopifyRead(fields, query, variables) {
+  const domain = asText(fields["Shopify Store URL"]).replace(/^https?:\/\//i, "").replace(/\/.*$/, "");
+  const token = asText(fields["Shopify Token"]);
+  if (!domain || !token) return null;
+
+  const response = await fetch(`https://${domain}/admin/api/2026-01/graphql.json`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Shopify-Access-Token": token },
+    body: JSON.stringify({ query, variables })
+  }).catch(() => null);
+  const body = await response?.json().catch(() => null);
+  return body?.data || null;
+}
+
 async function shopSellsWithoutStock(merchantId) {
   const hit = shopPolicyCache.get(merchantId);
   if (hit && Date.now() - hit.at < 30 * 60 * 1000) return hit.value;
 
   const fields = await merchantFieldsFor(merchantId);
-  const domain = asText(fields["Shopify Store URL"]).replace(/^https?:\/\//i, "").replace(/\/.*$/, "");
-  const token = asText(fields["Shopify Token"]);
   const location = asText(fields["Shopify Location ID"]);
   let value = null;
 
-  if (domain && token && location) {
+  if (location) {
     const ours = location.startsWith("gid://") ? location : `gid://shopify/Location/${location}`;
-    const response = await fetch(`https://${domain}/admin/api/2026-01/graphql.json`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "X-Shopify-Access-Token": token },
-      body: JSON.stringify({
-        query: `query($ours: ID!) { productVariants(first: 100, sortKey: ID, reverse: true) { nodes { inventoryPolicy inventoryItem { tracked ours: inventoryLevel(locationId: $ours) { id } } } } }`,
-        variables: { ours }
-      })
-    }).catch(() => null);
-    const body = await response?.json().catch(() => null);
-    const own = (body?.data?.productVariants?.nodes || []).filter((v) => !v.inventoryItem?.ours);
+    const data = await shopifyRead(fields,
+      `query($ours: ID!) { productVariants(first: 100, sortKey: ID, reverse: true) { nodes { inventoryPolicy inventoryItem { tracked ours: inventoryLevel(locationId: $ours) { id } } } } }`,
+      { ours });
+    const own = (data?.productVariants?.nodes || []).filter((v) => !v.inventoryItem?.ours);
 
     if (own.length) {
       const sells = own.filter((v) => v.inventoryPolicy === "CONTINUE" || v.inventoryItem?.tracked === false).length;
@@ -2546,7 +2681,7 @@ app.get("/api/catalogue/product", async (req, res) => {
     if (!/^\d+$/.test(productId)) return res.status(400).json({ error: "product_id is required" });
 
     const rows = await supabaseCall(
-      "store_listings?select=id,size,sku,status,store_price,shopify_price,custom_price,price_mode" +
+      "store_listings?select=id,size,sku,status,store_price,shopify_price,custom_price,price_mode,shopify_variant_id" +
         `&merchant_record_id=eq.${encodeURIComponent(merchantId)}` +
         `&shopify_product_id=eq.${encodeURIComponent(productId)}`
     );
@@ -2566,14 +2701,38 @@ app.get("/api/catalogue/product", async (req, res) => {
         .map((row) => [asText(row.size).trim(), Number(row.stock_level) || 0])
     );
 
+    /*
+      What the store pays us per size, from the same stock copy and code as
+      Add products. And the variant titles from Shopify: a store with two
+      variants per size (UNION: Express and Standard) would otherwise see
+      every size twice without knowing which is which.
+    */
+    const active = (rows || []).filter((row) => row.status === "active");
+    const sizeCount = new Map();
+    for (const row of active) sizeCount.set(asText(row.size).trim(), (sizeCount.get(asText(row.size).trim()) || 0) + 1);
+    const doubled = [...sizeCount.values()].some((n) => n > 1);
+
+    const [fields, ourStock] = await Promise.all([merchantFieldsFor(merchantId), catalogueStock().catch(() => [])]);
+    const product = sku ? ourStock.find((p) => p.sku === sku) : null;
+    const lojiqOf = new Map((product?.sizes || []).map((s) => [s.size, sizePrices(s, fields).lojiq]));
+
+    const titles = new Map();
+    if (doubled) {
+      const data = await shopifyRead(fields,
+        `query($id: ID!) { product(id: $id) { variants(first: 250) { nodes { legacyResourceId title } } } }`,
+        { id: `gid://shopify/Product/${productId}` });
+      for (const v of data?.product?.variants?.nodes || []) titles.set(asText(v.legacyResourceId), asText(v.title));
+    }
+
     res.json({
       ok: true,
       sku,
-      sizes: (rows || [])
-        .filter((row) => row.status === "active")
+      sizes: active
         .map((row) => ({
           id: row.id,
           size: asText(row.size),
+          label: titles.get(asText(row.shopify_variant_id)) || asText(row.size),
+          lojiq_price: lojiqOf.get(asText(row.size).trim()) ?? null,
           store_price: row.store_price === null ? null : Number(row.store_price),
           our_price: row.shopify_price === null ? null : Number(row.shopify_price),
           custom_price: row.custom_price === null ? null : Number(row.custom_price),

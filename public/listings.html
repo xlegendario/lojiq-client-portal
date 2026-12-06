@@ -217,7 +217,22 @@
   .selbar { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); width: min(640px, calc(100% - 32px)); display: flex; flex-wrap: wrap; gap: 10px; align-items: center; background: var(--panel-2); border: 1px solid #3A3A42; border-radius: 13px; padding: 11px 13px; box-shadow: 0 12px 40px rgba(0,0,0,0.5); z-index: 15; }
   .selbar strong { flex: 1 1 200px; font-size: 13.5px; }
   @media (min-width: 900px) { .drawer-open .selbar { left: calc((100% - 420px) / 2); width: min(600px, calc(100% - 460px)); } }
+  .grow.mgrid { grid-template-columns: 24px 40px minmax(0, 1fr) 84px 132px 120px 150px; }
+  .gitem.mgrid { cursor: pointer; }
+  .gitem.draft .name { color: var(--muted); }
+  .pmode { height: 30px; padding: 0 8px; font-size: 13px; width: 100%; }
+  .mstatus { display: flex; gap: 4px; flex-wrap: wrap; }
+  .dmodes { margin: 0 0 10px; }
+  .dactions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--border); }
+  .dactions .hint { color: var(--muted); font-size: 12.5px; flex: 1 1 100%; }
+  .drawer .amount { width: 96px; height: 30px; }
+  #mine-selbar .select { height: 34px; }
+  #mine-selbar { width: min(780px, calc(100% - 32px)); }
+  #mine-selbar strong { flex: 1 1 140px; }
+  .drawer th { white-space: nowrap; }
   @media (max-width: 760px) {
+    .grow.mgrid { grid-template-columns: 24px 40px minmax(0, 1fr) 110px; }
+    .grow.mgrid > :nth-child(4), .grow.mgrid > :nth-child(6), .grow.mgrid > :nth-child(7) { display: none; }
     .grow { grid-template-columns: 24px 40px minmax(0, 1fr) 44px 92px; }
     .grow > :nth-child(5), .grow > :nth-child(6) { display: none; }
     .switches { margin-left: 0; }
@@ -254,18 +269,28 @@
       <div class="tools">
         <input class="input search" id="search-mine" type="search" placeholder="Product or style code" autocomplete="off">
         <select class="select" id="status">
-          <option value="">Active and inactive</option>
+          <option value="">Active and draft</option>
           <option value="active">Active</option>
-          <option value="inactive">Inactive</option>
+          <option value="inactive">Draft</option>
         </select>
         <select class="select" id="ours">
           <option value="">All products</option>
           <option value="yes">With Lojiq stock</option>
           <option value="no">Without Lojiq stock</option>
         </select>
-        <span class="count" id="count-mine"></span>
       </div>
-      <div class="rows" id="rows-mine"><p class="loading">Loading&hellip;</p></div>
+      <div class="table">
+        <div class="grow mgrid ghead">
+          <label class="cb"><input type="checkbox" id="mine-all" aria-label="Select all shown"></label>
+          <span></span>
+          <span>Product <span class="dim" id="count-mine"></span></span>
+          <span class="num">Lojiq Stock</span>
+          <span>Prices</span>
+          <span class="num">Selling price from</span>
+          <span>Status</span>
+        </div>
+        <div id="rows-mine"><p class="loading">Loading&hellip;</p></div>
+      </div>
       <p class="note" id="note-mine" hidden></p>
     </section>
 
@@ -343,6 +368,14 @@
       <strong id="selbar-label"></strong>
       <button class="btn" type="button" id="selbar-clear">Deselect</button>
       <button class="btn primary" type="button" id="selbar-add"></button>
+    </div>
+
+    <div class="selbar" id="mine-selbar" hidden>
+      <strong id="mine-sel-label"></strong>
+      <button class="btn" type="button" id="mine-clear">Deselect</button>
+      <select class="select" id="mine-setmode" aria-label="Set pricing"></select>
+      <button class="btn" type="button" id="mine-unlink">Remove Lojiq Stock</button>
+      <button class="btn danger" type="button" id="mine-draft">Set to draft</button>
     </div>
 
     <section id="tab-suggested" hidden>
@@ -510,132 +543,79 @@
 
   /* ------------------------------------------------------------ mine */
 
-  function mineCard(item) {
-    const key = String(item.shopify_product_id);
-    const isOpen = state.open.has(key);
+  /*
+   * My products: one row per product, grouped per model, with how it is
+   * priced. Opening a product shows its sizes in the side panel; clicking
+   * the next row (or the arrow keys) moves the panel along.
+   */
+  const mine = { open: null, sel: new Map(), sizes: new Map(), flags: {} };
+
+  const MODE_LABEL = { lojiq: "Lojiq", custom: "Custom", autopricing: "Autopricing", shopify: "In Shopify", mixed: "Mixed" };
+
+  // The price modes this store can pick, in the order they are offered.
+  function modeChoices() {
+    const list = mine.flags.price_sync ? ["lojiq", "custom"] : ["shopify"];
+    if (mine.flags.autopricing) list.push("autopricing");
+    return list;
+  }
+
+  function modeSelect(item) {
+    const choices = modeChoices();
+    const current = item.price_mode || choices[0];
+
+    if (choices.length === 1 && current === choices[0]) return '<span class="dim">' + esc(MODE_LABEL[current]) + "</span>";
+
+    return '<select class="select pmode" data-pmode aria-label="Pricing for ' + esc(item.name || item.sku) + '">' +
+      (choices.includes(current) ? "" : '<option value="' + esc(current) + '" selected disabled>' + esc(MODE_LABEL[current] || current) + "</option>") +
+      choices.map((m) => '<option value="' + m + '"' + (m === current ? " selected" : "") + ">" + MODE_LABEL[m] + "</option>").join("") +
+      "</select>";
+  }
+
+  function mineStatus(item) {
     const active = item.status === "active";
+    // "Added" once done is history, not a status: only what is still underway or off shows.
+    const choice = item.choice === "add" && item.choice_status === "done" ? "" : choicePill(item);
+    return '<span class="pill' + (active ? " active" : "") + '">' + (active ? "Active" : "Draft") + "</span>" + choice;
+  }
+
+  function mineRow(item) {
+    const key = String(item.shopify_product_id);
+    const selected = mine.sel.has(key);
+    const ours = Math.min(Number(item.our_sizes) || 0, Number(item.sizes) || 0);
 
     return (
-      '<div class="card' + (isOpen ? " open" : "") + (active ? "" : " inactive") + '" data-product="' + esc(key) + '" data-sku="' + esc(item.sku) + '">' +
-        '<button class="head" type="button" aria-expanded="' + isOpen + '">' +
-          (item.picture_url ? '<img src="' + esc(item.picture_url) + '" alt="" loading="lazy">' : '<span class="blank"></span>') +
-          '<span class="what">' +
-            "<strong>" + esc(item.name || item.sku || "Untitled") + "</strong>" +
-            '<span class="sub">' + esc(item.sku || "no style code") + (item.brand ? " · " + esc(item.brand) : "") +
-              " · " + item.sizes + (item.sizes === 1 ? " size" : " sizes") + "</span>" +
-            '<span class="pills">' +
-              '<span class="pill' + (active ? " active" : "") + '">' + (active ? "Active" : "Inactive") + "</span>" +
-              (item.our_sizes ? '<span class="pill ours">Lojiq stock: ' + item.our_sizes + (item.our_sizes === 1 ? " size" : " sizes") + "</span>" : "") +
-              choicePill(item) +
-            "</span>" +
-          "</span>" +
-          '<span class="side">' + range(item.price_low, item.price_high) + "</span>" +
-          '<span class="chev">&#9654;</span>' +
-        "</button>" +
-        (isOpen ? '<div class="body" data-body><p class="loading">Reading the sizes&hellip;</p></div>' : "") +
+      '<div class="grow mgrid gitem' + (selected ? " sel" : "") + (mine.open === key ? " open" : "") + (item.status === "active" ? "" : " draft") +
+        '" data-product="' + esc(key) + '" data-sku="' + esc(item.sku) + '">' +
+        '<label class="cb"><input type="checkbox" data-pick' + (selected ? " checked" : "") + (item.sku ? "" : " disabled") + ' aria-label="Select ' + esc(item.name || item.sku) + '"></label>' +
+        (item.picture_url ? '<img src="' + esc(item.picture_url) + '" alt="" loading="lazy">' : '<span class="blank"></span>') +
+        '<div style="min-width:0"><button class="name" type="button" data-open>' + esc(item.name || item.sku || "Untitled") + "</button>" +
+          '<div class="sub">' + esc(item.sku || "no style code") + "</div></div>" +
+        '<span class="num">' + (ours ? ours + ' <span class="dim">of ' + item.sizes + "</span>" : '<span class="dim">—</span>') + "</span>" +
+        "<span>" + modeSelect(item) + "</span>" +
+        '<span class="num">' + (item.price_low > 0 ? euro(item.price_low) : '<span class="dim">—</span>') + "</span>" +
+        '<span class="mstatus">' + mineStatus(item) + "</span>" +
       "</div>"
     );
   }
 
-  function actionsHtml(item) {
-    const buttons = [];
-
-    if (item.choice === "unlinked" || item.choice === "deactivated") {
-      buttons.push('<button class="btn" type="button" data-choose="none">Undo — put Lojiq stock back on</button>');
-      if (item.choice === "deactivated" && item.choice_status === "done") {
-        buttons.unshift('<span class="hint">The page itself stays on draft until you set it live again in Shopify.</span>');
-      }
-    } else if (item.our_sizes) {
-      buttons.push('<button class="btn" type="button" data-choose="unlinked">Unlink</button>');
-      buttons.push('<button class="btn danger" type="button" data-choose="deactivated">Switch off</button>');
-    }
-
-    const hint = item.choice === "deactivated"
-      ? "Our stock comes off this product and it is set to draft in your Shopify on the next pass."
-      : item.choice === "unlinked"
-        ? "We put none of our stock on this product. It stays on your site with your own stock."
-        : item.our_sizes
-          ? "Unlink keeps the product on your site without our stock. Switch off also sets it to draft in your Shopify."
-          : "We hold none of this style right now.";
-
-    return '<div class="actions"><span class="hint">' + esc(hint) + "</span>" + buttons.join("") + "</div>";
-  }
-
-  /*
-   * What the choice does for this size, in a few words beside it. Lojiq
-   * only prices a size it puts stock on; on any other size the shop's own
-   * price simply stays, and the line says so rather than claiming a price
-   * we never set.
-   */
-  function modeNote(row) {
-    if (row.mode === "custom") return "We set this price in your shop.";
-    if (row.mode === "own") return "We never change this price.";
-    return row.our_stock > 0 ? "We price it while it carries our stock." : "Your price stays until we have this size.";
-  }
-
-  function sizesHtml(item, sizes) {
-    const priced = state.priceSync;
-
-    const rows = [...sizes].sort(bySize).map((row) => {
-      const custom = row.mode === "custom";
-      const own = row.mode === "own";
-
-      return (
-        '<tr data-id="' + row.id + '" data-stock="' + (row.our_stock > 0 ? 1 : 0) + '">' +
-          '<td class="sizecell">' + esc(row.size) + "</td>" +
-          '<td class="num">' + esc(euro(row.store_price)) + "</td>" +
-          '<td class="hide ' + (row.our_stock ? "yes" : "no") + '">' + (row.our_stock ? "Yes" : "—") + "</td>" +
-          (priced
-            ? "<td>" +
-                '<select class="select mode" data-mode>' +
-                  '<option value="auto"' + (custom || own ? "" : " selected") + ">Lojiq</option>" +
-                  '<option value="own"' + (own ? " selected" : "") + ">My own price</option>" +
-                  '<option value="custom"' + (custom ? " selected" : "") + ">Custom</option>" +
-                "</select>" +
-              "</td>" +
-              "<td>" +
-                '<input class="input amount" type="number" step="0.01" min="0" placeholder="Price" data-amount' +
-                  ' value="' + (custom && row.custom_price ? row.custom_price : "") + '"' + (custom ? "" : " disabled") + ">" +
-              "</td>" +
-              '<td><button class="btn" type="button" data-save disabled>Save</button></td>' +
-              '<td class="note-cell" data-note>' + esc(modeNote(row)) + "</td>"
-            : "") +
-          '<td class="fill"></td>' +
-        "</tr>"
-      );
-    }).join("");
-
-    return (
-      actionsHtml(item) +
-      (sizes.length
-        ? "<table><thead><tr>" +
-            "<th>Size</th>" +
-            '<th class="num">Your price</th>' +
-            '<th class="hide">Lojiq stock</th>' +
-            (priced ? "<th>Priced by</th><th>Custom price</th><th></th><th></th>" : "") +
-            '<th class="fill"></th>' +
-          "</tr></thead><tbody>" + rows + "</tbody></table>"
-        : '<p class="loading">No active sizes.</p>')
-    );
-  }
-
-  function paintMine(key) {
-    const card = document.querySelector('#rows-mine .card[data-product="' + CSS.escape(key) + '"]');
-    const body = card?.querySelector("[data-body]");
-    const item = state.mine.items.find((row) => String(row.shopify_product_id) === key);
-
-    if (body && item && state.sizes.has(key)) body.innerHTML = sizesHtml(item, state.sizes.get(key));
-  }
-
   function drawMine() {
     const { items, total } = state.mine;
+    let html = "", model = null;
 
-    $("count-mine").textContent = total ? total + (total === 1 ? " product" : " products") : "";
+    for (const item of items) {
+      if ((item.model || "") !== model) {
+        model = item.model || "";
+        html += '<div class="grow mgrid gmodel"><span></span><span class="label"><strong>' + esc(model || "Other models") + "</strong></span></div>";
+      }
+      html += mineRow(item);
+    }
+
+    $("count-mine").textContent = total ? "· " + total.toLocaleString("nl-NL") : "";
 
     $("rows-mine").innerHTML = items.length
-      ? items.map(mineCard).join("") +
+      ? html +
         (total > items.length
-          ? '<div class="more"><button class="btn" type="button" data-more="mine">Show more (' + (total - items.length) + " to go)</button></div>"
+          ? '<div class="more" style="padding:12px 0"><button class="btn" type="button" data-more="mine">Show more (' + (total - items.length) + " to go)</button></div>"
           : "")
       : '<p class="empty">' +
         ($("search-mine").value.trim() || $("status").value || $("ours").value
@@ -643,7 +623,19 @@
           : "Your products appear here once we have read your shop.") +
         "</p>";
 
-    for (const key of state.open) paintMine(key);
+    const pickable = items.filter((i) => i.sku);
+    $("mine-all").checked = pickable.length > 0 && pickable.every((i) => mine.sel.has(String(i.shopify_product_id)));
+    drawMineSelbar();
+  }
+
+  function drawMineSelbar() {
+    const n = mine.sel.size;
+    $("mine-selbar").hidden = n === 0 || state.tab !== "mine";
+    if (!n) return;
+
+    $("mine-sel-label").textContent = n + (n === 1 ? " product" : " products") + " selected";
+    $("mine-setmode").innerHTML = '<option value="">Set pricing…</option>' +
+      modeChoices().map((m) => '<option value="' + m + '">' + MODE_LABEL[m] + "</option>").join("");
   }
 
   async function loadMine(more = false) {
@@ -657,39 +649,192 @@
     try {
       const answer = await api("/api/catalogue/mine?" + query);
 
-      state.priceSync = Boolean(answer.price_sync);
+      mine.flags = { price_sync: Boolean(answer.price_sync), autopricing: Boolean(answer.autopricing) };
+      state.priceSync = mine.flags.price_sync;
       state.mine.total = Number(answer.total) || 0;
       state.mine.items = more ? state.mine.items.concat(answer.items || []) : (answer.items || []);
 
-      if (!more) { state.open.clear(); state.sizes.clear(); }
+      if (!more) mine.sizes.clear();
 
       $("n-mine").textContent = state.mine.total || "";
       $("note-mine").hidden = false;
-      $("note-mine").textContent = state.priceSync
-        ? "Prices: Lojiq prices a size while it carries our stock. My own price: we never touch it. Custom: you name the price and we put it in your shop, on any size. Changes reach your shop within half an hour."
-        : "Lojiq does not set prices for this shop: the prices shown are yours, changed in Shopify.";
+      $("note-mine").textContent = mine.flags.price_sync
+        ? "Lojiq: sizes with Lojiq Stock sell at our price, the other sizes keep yours. Custom: your prices stay on every size, and you can change them here." +
+          (mine.flags.autopricing ? " Autopricing: every size priced from the market with your margins." : "") +
+          " Changes reach your shop within half an hour."
+        : "Lojiq does not change your prices: the prices shown are yours, set in Shopify." +
+          (mine.flags.autopricing ? " Autopricing prices a product for you once you switch it on." : "");
 
       drawMine();
+      if (mine.open) paintMineDrawer();
     } catch (err) {
       $("rows-mine").innerHTML = problemHtml(err);
     }
   }
 
-  async function openMine(key) {
-    state.open.add(key);
-    drawMine();
+  const MODE_TEXT = {
+    lojiq: "Sizes with Lojiq Stock sell at our price. On the other sizes your own price stays.",
+    custom: "Your prices stay on every size, and Lojiq never changes them. Change a price below: it reaches your shop within half an hour.",
+    autopricing: "Autopricing sets every size from the market plus your margins, on its next run.",
+    shopify: "Your prices are set in Shopify and Lojiq never changes them.",
+    mixed: "Some sizes follow Lojiq pricing, some keep your own price. Pick one for the whole product, or change a size below."
+  };
 
-    if (state.sizes.has(key)) return;
+  function mineItem(key) {
+    return state.mine.items.find((row) => String(row.shopify_product_id) === key);
+  }
+
+  function mineActions(item) {
+    if (!item.sku) return "";
+    if (item.choice === "unlinked" || item.choice === "deactivated") {
+      return '<div class="dactions"><span class="hint">' +
+        (item.choice === "deactivated"
+          ? "Set to draft: Lojiq Stock is off this product" + (item.choice_status === "done" ? ". Set it live again in Shopify when you want it back." : " on our next pass.")
+          : "Lojiq Stock is off this product; it stays on your site with your own stock.") +
+        '</span><button class="btn" type="button" data-choose="none">Undo</button></div>';
+    }
+    return '<div class="dactions">' +
+      '<button class="btn" type="button" data-choose="unlinked">Remove Lojiq Stock</button>' +
+      '<button class="btn danger" type="button" data-choose="deactivated">Set to draft</button></div>';
+  }
+
+  function paintMineDrawer() {
+    const key = mine.open;
+    const item = key && mineItem(key);
+    if (!item) return;
+
+    const picture = item.picture_url ? '<img src="' + esc(item.picture_url) + '" alt="">' : "";
+    const mode = item.price_mode || modeChoices()[0];
+    const choices = modeChoices();
+    const modes = choices.length > 1 || !choices.includes(mode)
+      ? '<div class="segbox dmodes" role="group" aria-label="Pricing">' +
+          choices.map((m) => '<button class="seg" type="button" data-setmode="' + m + '" aria-pressed="' + (m === mode) + '">' + MODE_LABEL[m] + "</button>").join("") +
+        "</div>"
+      : "";
+
+    const sizes = mine.sizes.get(key);
+    const editable = mine.flags.price_sync && (mode === "custom" || mode === "mixed");
+    let table;
+
+    if (!sizes) table = '<p class="loading">Loading&hellip;</p>';
+    else if (sizes.error) table = problemHtml(sizes.error);
+    else if (!sizes.length) table = '<p class="loading">No active sizes.</p>';
+    else {
+      table = "<table><thead><tr><th>Size</th><th>Lojiq Stock</th><th class=\"num\">Lojiq price</th><th class=\"num\">Selling price</th></tr></thead><tbody>" +
+        [...sizes].sort(bySize).map((s) => {
+          const lojiqPriced = mine.flags.price_sync && s.mode === "auto" && s.our_price !== null && mode !== "autopricing";
+          const shown = s.mode === "custom" && s.custom_price ? s.custom_price : s.store_price;
+          const price = editable
+            ? '<input class="input amount" type="number" step="0.01" min="1" data-id="' + s.id + '" data-was="' + esc(shown ?? "") + '" value="' + esc(shown ?? "") + '" aria-label="Selling price ' + esc(s.label || s.size) + '">'
+            : euro(shown) + (lojiqPriced ? '<div class="sub">set by Lojiq</div>' : "");
+          return "<tr><td class=\"sizecell\">" + esc(s.label || s.size) + "</td>" +
+            "<td>" + (s.our_stock ? s.our_stock + (s.our_stock === 1 ? " pair" : " pairs") : '<span class="dim">—</span>') + "</td>" +
+            '<td class="num">' + (s.our_stock && s.lojiq_price ? euro(s.lojiq_price) : '<span class="dim">—</span>') + "</td>" +
+            '<td class="num">' + price + "</td></tr>";
+        }).join("") +
+        "</tbody></table>";
+    }
+
+    $("drawer-body").innerHTML = picture + modes +
+      '<p class="lead2">' + esc(MODE_TEXT[mode] || "") + "</p>" + table +
+      (sizes && sizes.length ? '<p class="note">Lojiq price = what you pay Lojiq for the pair. Selling price = what it sells for in your shop.</p>' : "") +
+      mineActions(item);
+  }
+
+  async function openMine(key) {
+    const item = mineItem(key);
+    if (!item) return;
+    if (add.open) closeProduct();
+
+    mine.open = key;
+    document.body.classList.add("drawer-open");
+    for (const row of document.querySelectorAll("#rows-mine .gitem")) row.classList.toggle("open", row.dataset.product === key);
+    $("drawer-name").textContent = item.name || item.sku || "Untitled";
+    $("drawer-sku").textContent = (item.sku || "no style code") + (item.brand ? " · " + item.brand : "");
+    $("add-drawer").hidden = false;
+    paintMineDrawer();
+
+    if (mine.sizes.has(key) && !mine.sizes.get(key).error) return;
 
     try {
       const answer = await api("/api/catalogue/product?" + new URLSearchParams({ product_id: key }));
-
-      state.sizes.set(key, answer.sizes || []);
-      if (state.open.has(key)) paintMine(key);
+      mine.sizes.set(key, answer.sizes || []);
     } catch (err) {
-      const body = document.querySelector('#rows-mine .card[data-product="' + CSS.escape(key) + '"] [data-body]');
-      if (body) body.innerHTML = problemHtml(err);
+      mine.sizes.set(key, { error: err });
     }
+    if (mine.open === key) paintMineDrawer();
+  }
+
+  function closeMine() {
+    mine.open = null;
+    document.body.classList.remove("drawer-open");
+    $("add-drawer").hidden = true;
+    for (const row of document.querySelectorAll("#rows-mine .gitem.open")) row.classList.remove("open");
+  }
+
+  // The row above or below the open one, for the arrow keys.
+  function stepMine(by) {
+    const items = state.mine.items;
+    const at = items.findIndex((i) => String(i.shopify_product_id) === mine.open);
+    const next = items[at + by];
+    if (!next) return;
+    openMine(String(next.shopify_product_id));
+    document.querySelector('#rows-mine .gitem[data-product="' + CSS.escape(String(next.shopify_product_id)) + '"]')?.scrollIntoView({ block: "nearest" });
+  }
+
+  const MODE_DONE = {
+    lojiq: "Lojiq pricing. Sizes with our stock get our price within half an hour.",
+    custom: "Custom. Your prices stay as they are.",
+    autopricing: "Autopricing. Prices follow on its next run.",
+    shopify: "Out of autopricing. Your Shopify prices stay as they are."
+  };
+
+  async function setPriceMode(items, mode) {
+    const skus = items.map((i) => i.sku).filter(Boolean);
+    if (!skus.length) return false;
+
+    try {
+      await api("/api/catalogue/price-mode", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ skus, mode })
+      });
+
+      for (const item of items) {
+        item.price_mode = mode;
+        mine.sizes.delete(String(item.shopify_product_id));
+      }
+      say((items.length > 1 ? items.length + " products on " : "") + MODE_DONE[mode]);
+      return true;
+    } catch (err) {
+      say(err.message === "LOGIN" ? "Please log in again first." : err.message);
+      return false;
+    }
+  }
+
+  async function saveSizePrice(input) {
+    const price = Number(input.value);
+    if (String(price) === String(Number(input.dataset.was))) return;
+    if (!(price > 0)) { say("What should this size cost?"); input.value = input.dataset.was; return; }
+
+    input.disabled = true;
+    try {
+      await api("/api/listings/price", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: Number(input.dataset.id), mode: "custom", price })
+      });
+      input.dataset.was = String(price);
+      const row = (mine.sizes.get(mine.open) || []).find((s) => String(s.id) === input.dataset.id);
+      if (row) { row.mode = "custom"; row.custom_price = price; }
+      const item = mineItem(mine.open);
+      if (item && item.price_mode === "lojiq") { item.price_mode = "mixed"; drawMine(); }
+      say("Saved. Your shop has it within half an hour.");
+    } catch (err) {
+      say(err.message === "LOGIN" ? "Please log in again first." : err.message);
+      input.value = input.dataset.was;
+    }
+    input.disabled = false;
   }
 
   /* ------------------------------------------------------------- add */
@@ -884,6 +1029,7 @@
     const item = add.items.find((i) => i.sku === sku);
     if (!item) return;
 
+    if (mine.open) closeMine();
     add.open = sku;
     document.body.classList.add("drawer-open");
     drawAdd();
@@ -1012,8 +1158,14 @@
     if (event.target.closest("[data-open]")) openProduct(item.sku);
   });
 
-  $("drawer-close").addEventListener("click", closeProduct);
-  document.addEventListener("keydown", (event) => { if (event.key === "Escape" && add.open) closeProduct(); });
+  $("drawer-close").addEventListener("click", () => (mine.open ? closeMine() : closeProduct()));
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") { if (add.open) closeProduct(); if (mine.open) closeMine(); }
+    if (mine.open && (event.key === "ArrowDown" || event.key === "ArrowUp") && !event.target.closest("input, select, textarea")) {
+      event.preventDefault();
+      stepMine(event.key === "ArrowDown" ? 1 : -1);
+    }
+  });
 
   $("selbar-clear").addEventListener("click", () => { add.sel.clear(); drawAdd(); });
 
@@ -1199,94 +1351,135 @@
 
     if (state.tab === "mine" && !state.mine.loaded) { state.mine.loaded = true; loadMine(); }
     if (state.tab !== "add" && add.open) closeProduct();
+    if (state.tab !== "mine" && mine.open) closeMine();
     drawSelbar();
+    drawMineSelbar();
     if (state.tab === "suggested" && !state.suggested.loaded) { state.suggested.loaded = true; loadSuggested(); }
     if (state.tab === "autopricing" && !ap.loaded) { ap.loaded = true; loadAp(); }
   });
 
-  $("rows-mine").addEventListener("click", async (event) => {
+  $("rows-mine").addEventListener("click", (event) => {
     if (event.target.closest('[data-more="mine"]')) return loadMine(true);
 
-    const head = event.target.closest(".head");
-    const card = event.target.closest(".card");
-    if (!card) return;
+    const row = event.target.closest(".gitem");
+    if (!row || event.target.closest("[data-pick], [data-pmode], .cb")) return;
 
-    const key = card.dataset.product;
+    openMine(row.dataset.product);
+  });
 
-    if (head) {
-      if (state.open.has(key)) { state.open.delete(key); drawMine(); } else { await openMine(key); }
+  $("rows-mine").addEventListener("change", async (event) => {
+    const row = event.target.closest(".gitem");
+    if (!row) return;
+    const item = mineItem(row.dataset.product);
+    if (!item) return;
+
+    if (event.target.closest("[data-pick]")) {
+      if (event.target.checked) mine.sel.set(row.dataset.product, item); else mine.sel.delete(row.dataset.product);
+      row.classList.toggle("sel", event.target.checked);
+      const pickable = state.mine.items.filter((i) => i.sku);
+      $("mine-all").checked = pickable.length > 0 && pickable.every((i) => mine.sel.has(String(i.shopify_product_id)));
+      drawMineSelbar();
       return;
     }
 
-    const chooseButton = event.target.closest("[data-choose]");
-
-    if (chooseButton) {
-      const choice = chooseButton.dataset.choose;
-
-      if (choice === "deactivated" &&
-          !confirm("Switch this product off? Our stock comes off it and it is set to draft in your Shopify.")) {
-        return;
-      }
-
-      if (await choose(card.dataset.sku, choice, null, chooseButton)) {
-        const reopen = [...state.open];
-        await loadMine();
-        for (const product of reopen) await openMine(product);
-      }
-
-      return;
-    }
-
-    const save = event.target.closest("[data-save]");
-    if (!save) return;
-
-    const row = save.closest("tr");
-    const mode = row.querySelector("[data-mode]").value;
-    const amount = row.querySelector("[data-amount]").value;
-
-    if (mode === "custom" && !(Number(amount) > 0)) {
-      say("What should this size cost?");
-      row.querySelector("[data-amount]").focus();
-      return;
-    }
-
-    save.disabled = true;
-
-    try {
-      await api("/api/listings/price", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id: Number(row.dataset.id), mode, price: Number(amount) })
-      });
-
-      say(mode === "custom"
-        ? "Saved. Your shop has it within half an hour."
-        : mode === "own" ? "Saved. We leave this price alone from now on." : "Back to Lojiq pricing.");
-      state.sizes.delete(key);
-      await openMine(key);
-    } catch (err) {
-      say(err.message === "LOGIN" ? "Please log in again first." : err.message);
-      save.disabled = false;
+    const select = event.target.closest("[data-pmode]");
+    if (select) {
+      select.disabled = true;
+      await setPriceMode([item], select.value);
+      drawMine();
+      if (mine.open === row.dataset.product) openMine(mine.open);
     }
   });
 
-  $("rows-mine").addEventListener("change", (event) => {
-    const mode = event.target.closest("[data-mode]");
+  $("mine-all").addEventListener("change", (event) => {
+    for (const item of state.mine.items) {
+      if (!item.sku) continue;
+      if (event.target.checked) mine.sel.set(String(item.shopify_product_id), item);
+      else mine.sel.delete(String(item.shopify_product_id));
+    }
+    drawMine();
+  });
+
+  $("drawer-body").addEventListener("click", async (event) => {
+    if (!mine.open) return;
+    const item = mineItem(mine.open);
+    if (!item) return;
+
+    const set = event.target.closest("[data-setmode]");
+    if (set && set.getAttribute("aria-pressed") !== "true") {
+      set.disabled = true;
+      await setPriceMode([item], set.dataset.setmode);
+      drawMine();
+      return openMine(mine.open);
+    }
+
+    const button = event.target.closest("[data-choose]");
+    if (!button) return;
+    const choice = button.dataset.choose;
+    if (choice === "deactivated" && !confirm("Set this product to draft? Lojiq Stock comes off it and it goes to draft in your Shopify.")) return;
+
+    if (await choose(item.sku, choice, null, button)) {
+      item.choice = choice === "none" ? null : choice;
+      item.choice_status = choice === "none" ? null : "pending";
+      drawMine();
+      paintMineDrawer();
+    }
+  });
+
+  $("drawer-body").addEventListener("change", (event) => {
+    const input = event.target.closest("input[data-id]");
+    if (input && mine.open) saveSizePrice(input);
+  });
+
+  $("drawer-body").addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && event.target.closest("input[data-id]")) event.target.blur();
+  });
+
+  $("mine-clear").addEventListener("click", () => { mine.sel.clear(); drawMine(); });
+
+  $("mine-setmode").addEventListener("change", async (event) => {
+    const mode = event.target.value;
     if (!mode) return;
-
-    const row = mode.closest("tr");
-    const custom = mode.value === "custom";
-
-    row.querySelector("[data-amount]").disabled = !custom;
-    row.querySelector("[data-save]").disabled = false;
-    row.querySelector("[data-note]").textContent = modeNote({ mode: mode.value, our_stock: row.dataset.stock === "1" ? 1 : 0 });
-    if (custom) row.querySelector("[data-amount]").focus();
+    event.target.disabled = true;
+    if (await setPriceMode([...mine.sel.values()], mode)) mine.sel.clear();
+    event.target.disabled = false;
+    drawMine();
+    if (mine.open) openMine(mine.open);
   });
 
-  $("rows-mine").addEventListener("input", (event) => {
-    const row = event.target.closest("tr");
-    if (row && event.target.closest("[data-amount]")) row.querySelector("[data-save]").disabled = false;
-  });
+  for (const [id, choice, ask] of [
+    ["mine-unlink", "unlinked", null],
+    ["mine-draft", "deactivated", "Set the selected products to draft? Lojiq Stock comes off them and they go to draft in your Shopify."]
+  ]) {
+    $(id).addEventListener("click", async (event) => {
+      const items = [...mine.sel.values()].filter((i) => i.sku);
+      if (ask && !confirm(ask)) return;
+      const button = event.currentTarget;
+      button.disabled = true;
+      let done = 0;
+      for (const item of items) {
+        try {
+          await api("/api/catalogue/choose", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ sku: item.sku, choice })
+          });
+          item.choice = choice;
+          item.choice_status = "pending";
+          done += 1;
+        } catch (err) {
+          say(err.message === "LOGIN" ? "Please log in again first." : err.message);
+          break;
+        }
+      }
+      button.disabled = false;
+      if (done) {
+        say(done + (done === 1 ? " product" : " products") + (choice === "unlinked" ? ": Lojiq Stock comes off on our next pass." : " go to draft on our next pass."));
+        mine.sel.clear();
+      }
+      drawMine();
+    });
+  }
 
   $("rows-suggested").addEventListener("click", async (event) => {
     if (event.target.closest('[data-more="suggested"]')) return loadSuggested(true);
