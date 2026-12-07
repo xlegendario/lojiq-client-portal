@@ -155,12 +155,28 @@
   .pr-card { border: 1px solid var(--border); background: var(--panel); border-radius: 14px; padding: 20px; }
   .pr-card h2 { margin: 0 0 4px; font-size: 16px; }
   .pr-card .sub { margin: 0 0 14px; color: var(--muted); font-size: 13px; }
-  .pr-upsell { border: 1px solid var(--primary); background: #0F1A2B; border-radius: 14px; padding: 20px; margin-bottom: 16px; display: flex; flex-wrap: wrap; gap: 18px 28px; align-items: center; }
-  .pr-upsell .what { flex: 1 1 320px; }
-  .pr-upsell strong { font-size: 15px; }
-  .pr-upsell p { margin: 4px 0 0; color: #B9C6DA; font-size: 13px; }
-  .pr-plans { flex: 1 1 280px; display: grid; gap: 6px; font-size: 13px; }
-  .pr-plans div { display: flex; justify-content: space-between; gap: 12px; }
+  .pr-upsell { position: relative; overflow: hidden; border: 1px solid #1E3A5F; border-radius: 18px; padding: 28px 24px 24px; margin-bottom: 20px;
+    background: radial-gradient(120% 90% at 50% -20%, rgba(47, 128, 237, 0.28), transparent 60%), linear-gradient(180deg, #0E1622, #0B0F16); }
+  .pr-upsell .pr-head { text-align: center; max-width: 620px; margin: 0 auto 22px; }
+  .pr-upsell .eyebrow { display: inline-block; font-size: 11.5px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--primary-soft);
+    background: rgba(47, 128, 237, 0.12); border: 1px solid rgba(47, 128, 237, 0.35); border-radius: 99px; padding: 3px 10px; }
+  .pr-upsell h2 { margin: 12px 0 6px; font-size: 24px; letter-spacing: -0.02em; }
+  .pr-upsell .pr-head p { margin: 0; color: #AEB9C9; font-size: 14px; }
+  .pr-plans { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; max-width: 900px; margin: 0 auto; }
+  .plan { position: relative; display: flex; flex-direction: column; gap: 14px; border: 1px solid var(--border); background: rgba(18, 18, 21, 0.85); border-radius: 14px; padding: 20px; }
+  .plan.featured { border-color: var(--primary); background: linear-gradient(180deg, rgba(47, 128, 237, 0.14), rgba(18, 18, 21, 0.9) 55%); box-shadow: 0 10px 40px rgba(47, 128, 237, 0.18); }
+  .plan .badge { position: absolute; top: -11px; left: 50%; transform: translateX(-50%); background: var(--primary); color: #fff; font-size: 11px; font-weight: 700; padding: 3px 10px; border-radius: 99px; white-space: nowrap; }
+  .plan .name { font-size: 13px; font-weight: 600; color: var(--muted); }
+  .plan .freq { font-size: 17px; font-weight: 700; }
+  .plan .price { display: flex; align-items: baseline; gap: 4px; }
+  .plan .price strong { font-size: 34px; letter-spacing: -0.03em; line-height: 1; }
+  .plan .price span { color: var(--muted); font-size: 13px; }
+  .plan ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; font-size: 13px; color: #C9CDD6; flex: 1; }
+  .plan li { display: flex; gap: 8px; align-items: flex-start; }
+  .plan li::before { content: ""; flex: none; width: 16px; height: 16px; margin-top: 1px; border-radius: 50%;
+    background: rgba(34, 197, 94, 0.15) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4.5 8.2l2.2 2.2 4.8-4.8' fill='none' stroke='%2322C55E' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 16px no-repeat; }
+  .plan .btn { justify-content: center; width: 100%; padding: 10px 14px; font-weight: 600; }
+  .pr-upsell .foot { text-align: center; color: var(--muted); font-size: 12.5px; margin: 16px 0 0; }
   .pr-bands { width: 100%; border-collapse: collapse; font-size: 13px; }
   .pr-bands th { text-align: left; color: var(--muted); font-size: 12px; font-weight: 600; padding: 0 0 6px; border-bottom: 1px solid var(--border); }
   .pr-bands th.num, .pr-bands td.num { text-align: right; }
@@ -444,11 +460,13 @@
 
     <section id="tab-pricing" hidden>
       <div class="pr-upsell" id="pr-upsell" hidden>
-        <div class="what">
-          <strong>Autopricing for your whole catalogue</strong>
-          <p>Every product in your shop priced against the market (StockX, GOAT) plus your margins, on every size. No limit of 10: you choose how often we update your prices.</p>
+        <div class="pr-head">
+          <span class="eyebrow">Autopricing</span>
+          <h2>Price your whole catalogue against the market</h2>
+          <p>Every product in your shop, every size, priced from the market plus your own margins. No limit of 10: you choose how often we update.</p>
         </div>
         <div class="pr-plans" id="pr-plans"></div>
+        <p class="foot" id="pr-plans-foot">To start a plan, message us in your Lojiq Discord channel.</p>
       </div>
 
       <div class="pr-grid">
@@ -481,7 +499,7 @@
 
         <div class="pr-card">
           <h2>Autopricing</h2>
-          <p class="sub">Market prices (StockX, GOAT) plus your margins, on every size. Sizes with your own price keep it. Turn it on per product in My products.</p>
+          <p class="sub">Market prices plus your margins, on every size. Sizes with your own price keep it. Turn it on per product in My products.</p>
           <div id="pr-free"></div>
         </div>
       </div>
@@ -489,9 +507,8 @@
 
     <section id="tab-autopricing" hidden>
       <p class="ap-intro">
-        Autopricing prices every size of your active products from what a pair really costs:
-        the StockX price with VAT, or the GOAT price with shipping, whichever gives the lower price,
-        plus your margins from the Pricing tab. Sizes with a Custom Price keep it. Sizes without a recent market
+        Autopricing prices every size of your active products from the lowest market price a pair can be
+        bought for, plus your margins from the Pricing tab. Sizes with a Custom Price keep it. Sizes without a recent market
         price are left as they are.
       </p>
       <div class="ap-status" id="ap-status"></div>
@@ -1873,7 +1890,7 @@
     if (s.state === "custom") return "Custom Price, left alone";
     if (s.state === "no_price") return "No recent market price, left as it is" + apKeepButton(s, true);
     if (s.state === "not_read_yet") return "Not priced yet" + apKeepButton(s, true);
-    return (s.source && s.source.startsWith("stockx") ? "StockX" : s.source === "goat" ? "GOAT" : esc(s.source || "")) + apKeepButton(s, true);
+    return (s.source ? "Market" : "") + apKeepButton(s, true);
   }
 
   // Keep my price = price_mode own on that size (/api/listings/price), the same switch as in My catalogue.
@@ -2220,10 +2237,27 @@
     if (!info) return;
 
     $("pr-upsell").hidden = info.subscribed;
-    $("pr-plans").innerHTML = (info.plans || []).length
-      ? info.plans.map((p) => `<div><span>${esc(p.name)}</span><strong>${esc(p.price)}</strong></div>`).join("") +
-        `<div><span style="color: #B9C6DA">To start, message us in your Lojiq Discord channel.</span></div>`
-      : `<div><span>Ask us about the plans in your Lojiq Discord channel.</span></div>`;
+    const plans = info.plans || [];
+    $("pr-plans").hidden = !plans.length;
+    $("pr-plans").innerHTML = plans.map((p) => {
+      const times = Number(p.times) || 1;
+      const freq = times === 1 ? "Once a week" : `${times}x a week`;
+      return `<div class="plan${p.featured ? " featured" : ""}">
+          ${p.featured ? `<span class="badge">Recommended</span>` : ""}
+          <div><div class="name">${esc(freq === "Once a week" ? "Weekly" : times + "x per week")}</div><div class="freq">Prices updated ${esc(freq.toLowerCase())}</div></div>
+          <div class="price"><strong>€${esc(p.price)}</strong><span>/ month</span></div>
+          <ul>
+            <li>Every product in your shop</li>
+            <li>Every size priced from the market</li>
+            <li>Your own margins and price ending</li>
+            <li>Sizes with your own price keep it</li>
+          </ul>
+          <button class="btn${p.featured ? " primary" : ""}" type="button" data-plan="${esc(times)}">Choose ${esc(times === 1 ? "weekly" : times + "x per week")}</button>
+        </div>`;
+    }).join("");
+    $("pr-plans-foot").textContent = plans.length
+      ? "To start a plan, message us in your Lojiq Discord channel."
+      : "Ask us about the plans in your Lojiq Discord channel.";
 
     $("pr-margin-use").textContent = info.price_sync
       ? "What you add on top of the Lojiq price. Used for sizes with Lojiq Stock on Lojiq pricing, for autopricing, and for new products."
@@ -2306,6 +2340,13 @@
     if (!drop) return;
     pr.bands.splice(Number(drop.dataset.drop), 1);
     drawPricing();
+  });
+
+  $("pr-plans").addEventListener("click", (event) => {
+    const button = event.target.closest("[data-plan]");
+    if (!button) return;
+    const times = Number(button.dataset.plan);
+    say(`Message us in your Lojiq Discord channel and we switch on autopricing ${times === 1 ? "weekly" : times + "x per week"} for your whole catalogue.`);
   });
 
   $("pr-add-band").addEventListener("click", () => {

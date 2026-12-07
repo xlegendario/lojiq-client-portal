@@ -2873,9 +2873,9 @@ const FREE_AUTOPRICING = 10;
  * without prices.
  */
 const AUTOPRICING_PLANS = [
-  { name: "Updated 1x per week", price: "€99 / month" },
-  { name: "Updated 3x per week", price: "€249 / month" },
-  { name: "Updated 5x per week", price: "€349 / month" }
+  { times: 1, price: 99 },
+  { times: 3, price: 249, featured: true },
+  { times: 5, price: 349 }
 ];
 
 function autopricingAccess(fields = {}) {
