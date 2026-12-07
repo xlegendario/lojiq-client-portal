@@ -2425,7 +2425,7 @@
       pr.bands = answer.bands.map((b) => ({ ...b }));
       pr.info.saved = answer.saved;
       pr.saved = prKey();
-      say(answer.saved ? "Margins saved." : "Saved: you are back on your agreed margins.");
+      say("Margins saved.");
     } catch (err) {
       say(err.message === "LOGIN" ? "Please log in again first." : err.message);
     }

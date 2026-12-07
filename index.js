@@ -3026,15 +3026,13 @@ app.post("/api/pricing/margins", express.json({ limit: "10kb" }), async (req, re
     const now = new Date().toISOString();
 
     /*
-      Margins equal to the agreement are not the store's own: its Lojiq Stock
-      stays on the Firm Range rule. The two are not the same in practice -
-      that rule settles on the lowest price its own check accepts, which
-      rounds its allowance up to €2,50 steps, so it comes out €1-3 under the
-      bands on most pairs (UNION, 07-12-2026: 91% of 59.113 pairs). Saving
-      the starting bands unchanged, or going back to them, changes nothing.
+      Saved, the table is what the shop gets: Lojiq price + margin, up to the
+      price ending (Dario, 07-12-2026). The Firm Range rule it replaces comes
+      out EUR 1-3 lower on most pairs - it settles on the lowest price its own
+      check accepts, which rounds the allowance up to EUR 2,50 steps - and the
+      table is meant to be exactly what a store sees in its shop.
     */
-    const agreement = agreementBands(fields);
-    const own = JSON.stringify(bands) !== JSON.stringify(agreement);
+    const own = true;
 
     try {
       await supabaseCall("autoprice_settings?on_conflict=merchant_record_id", {
