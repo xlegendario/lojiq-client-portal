@@ -186,23 +186,66 @@
     .pr-plans { grid-template-columns: 1fr; max-width: 360px; gap: 16px; }
     .pr-included ul { grid-template-columns: 1fr; justify-content: start; width: max-content; max-width: 100%; }
   }
-  .pr-bands { width: 100%; border-collapse: collapse; font-size: 13px; }
-  .pr-bands th { text-align: left; color: var(--muted); font-size: 12px; font-weight: 600; padding: 0 0 6px; border-bottom: 1px solid var(--border); }
+  /* Your pricing margins: settings on the left, the live preview beside them. */
+  .pr-margins { grid-column: 1 / -1; padding: 18px 20px; }
+  .pm-grid { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 28px; align-items: start; }
+  .pm-grid > * { min-width: 0; }
+  .pr-margins .sub { max-width: 62ch; }
+  .pr-bands { width: 100%; max-width: 520px; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+  .pr-bands th { text-align: left; color: var(--muted); font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; padding: 0 0 6px; border-bottom: 1px solid var(--border); }
   .pr-bands th.num, .pr-bands td.num { text-align: right; }
-  .pr-bands td { padding: 7px 0; border-bottom: 1px solid #1F1F24; vertical-align: middle; }
-  .pr-bands tr.warnrow td { border-bottom: 1px solid #1F1F24; padding: 0 0 8px; color: #FCA5A5; font-size: 12px; }
+  .pr-bands th.act, .pr-bands td.act { width: 30px; text-align: right; }
+  .pr-bands td { height: 38px; padding: 0; border-bottom: 1px solid rgba(255, 255, 255, 0.05); vertical-align: middle; }
+  .pr-bands tr.warnrow td { height: auto; padding: 0 0 7px; color: #FCA5A5; font-size: 12px; }
   .pr-bands tr.haswarn td { border-bottom: 0; }
-  .pr-bands .input { width: 86px; text-align: right; padding: 5px 8px; }
-  .pr-bands .to { color: var(--muted); margin: 0 6px; }
-  .pr-bands .from { display: inline-block; min-width: 72px; font-variant-numeric: tabular-nums; }
-  .pr-bands .x { background: none; border: 0; color: var(--muted); cursor: pointer; font-size: 16px; padding: 0 4px; }
-  .pr-bands .x:hover { color: var(--red); }
-  .pr-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 14px; font-size: 13px; }
-  .pr-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 14px; }
+  .pr-bands .range { display: flex; align-items: center; gap: 8px; }
+  .pr-bands .from { display: inline-block; min-width: 76px; color: #C9CDD6; }
+  .pr-bands .dash { color: var(--muted); }
+  .pr-bands .andup { color: var(--muted); }
+  .money { display: inline-flex; align-items: center; height: 28px; width: 96px; border: 1px solid var(--border); background: var(--panel-2); border-radius: 7px; padding: 0 8px; gap: 4px; }
+  .money:focus-within { border-color: var(--primary); }
+  .money i { font-style: normal; color: var(--muted); font-size: 12.5px; }
+  .money input { flex: 1 1 auto; min-width: 0; width: 100%; height: 100%; border: 0; background: none; color: var(--text); font: inherit; font-variant-numeric: tabular-nums; text-align: right; outline: none; padding: 0; -moz-appearance: textfield; }
+  .money input::-webkit-outer-spin-button, .money input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+  .pr-bands .x { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; background: none; border: 0; border-radius: 6px; color: var(--muted); cursor: pointer; font-size: 15px; padding: 0; }
+  .pr-bands .x:hover { color: var(--red); background: rgba(248, 113, 113, 0.08); }
+  .pr-row { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px 16px; max-width: 520px; margin-top: 10px; font-size: 13px; }
+  .pr-addrange { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; border-radius: 8px; border: 1px dashed var(--border); background: none; color: #C9CDD6; font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; }
+  .pr-addrange:hover { border-color: var(--primary); color: var(--primary-soft); }
+  .pr-addrange svg { width: 12px; height: 12px; }
+  .pr-endlabel { display: flex; gap: 8px; align-items: center; color: var(--muted); }
+  .pr-endlabel .select { height: 30px; color: var(--text); }
+  .pr-actions { display: flex; gap: 6px; align-items: center; justify-content: flex-end; max-width: 520px; margin-top: 14px; }
+  .pr-actions .pr-state { margin: 0 auto 0 0; }
+  .pr-linkbtn { height: 34px; padding: 0 10px; border: 0; background: none; color: var(--muted); font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; border-radius: 8px; }
+  .pr-linkbtn:hover { color: var(--text); background: rgba(255, 255, 255, 0.04); }
+  .pr-info { display: flex; gap: 10px; max-width: 520px; margin-top: 14px; padding: 9px 12px; border-radius: 9px; background: rgba(47, 128, 237, 0.07); border: 1px solid rgba(47, 128, 237, 0.18); font-size: 12.5px; color: #C9CDD6; }
+  .pr-info svg { flex: none; width: 15px; height: 15px; margin-top: 1px; color: var(--primary-soft); }
+  .pr-info strong { display: block; color: var(--text); font-weight: 600; margin-bottom: 2px; }
+  .pr-info ul { margin: 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap; gap: 2px 16px; color: var(--muted); }
+  .pr-info li b { color: #C9CDD6; font-weight: 600; }
+  .pm-preview { border: 1px solid var(--border); background: var(--panel-2); border-radius: 12px; padding: 14px 16px; position: sticky; top: 12px; }
+  .pm-preview h3 { margin: 0 0 2px; font-size: 13.5px; }
+  .pm-preview .sub { margin: 0 0 12px; font-size: 12px; }
+  .pm-preview .money { width: 120px; height: 32px; }
+  .pv-in { display: flex; justify-content: space-between; align-items: center; gap: 10px; font-size: 13px; color: #C9CDD6; padding-bottom: 10px; border-bottom: 1px solid rgba(255, 255, 255, 0.06); }
+  .pv-lines { margin: 0; font-size: 13px; font-variant-numeric: tabular-nums; }
+  .pv-lines div { display: flex; justify-content: space-between; gap: 10px; padding: 7px 0; }
+  .pv-lines dt { color: var(--muted); }
+  .pv-lines dt small { display: block; font-size: 11.5px; color: #6B6B75; }
+  .pv-lines dd { margin: 0; color: #C9CDD6; }
+  .pv-total { display: flex; justify-content: space-between; align-items: baseline; margin-top: 4px; padding: 10px 12px; border-radius: 9px; background: rgba(47, 128, 237, 0.12); border: 1px solid rgba(47, 128, 237, 0.3); }
+  .pv-total span { font-size: 12px; font-weight: 600; color: var(--primary-soft); text-transform: uppercase; letter-spacing: 0.05em; }
+  .pv-total strong { font-size: 22px; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+  .pv-note { margin: 8px 0 0; font-size: 11.5px; color: #6B6B75; }
+  @media (max-width: 860px) {
+    .pm-grid { grid-template-columns: 1fr; gap: 18px; }
+    .pm-preview { position: static; }
+  }
   .pr-meter { height: 8px; border-radius: 99px; background: var(--border); overflow: hidden; margin: 6px 0 12px; }
   .pr-meter span { display: block; height: 100%; border-radius: 99px; background: var(--primary); }
   .pr-state { font-size: 12.5px; color: var(--muted); margin: 10px 0 0; }
-  .pr-state.saved { color: var(--green); }
+  .pr-state.unsaved { color: var(--amber); }
   .ap-margins { border: 1px solid var(--border); background: var(--panel); border-radius: 11px; padding: 10px 12px; margin-bottom: 14px; }
   .ap-margins summary { cursor: pointer; font-weight: 600; }
   .ap-margins table { max-width: 420px; margin: 8px 0; }
@@ -494,30 +537,61 @@
       </div>
 
       <div class="pr-grid">
-        <div class="pr-card">
-          <h2>Your margins</h2>
-          <p class="sub" id="pr-margin-use">What you add on top of the Lojiq price.</p>
-          <table class="pr-bands">
-            <thead><tr><th>Lojiq price</th><th class="num">Your margin</th><th></th></tr></thead>
-            <tbody id="pr-bands"></tbody>
-          </table>
-          <div class="pr-row">
-            <button class="btn" type="button" id="pr-add-band">Add a price band</button>
-            <label style="display: flex; gap: 8px; align-items: center">Prices end in
-              <select class="select" id="pr-ending">
-                <option value="0">Whole euros (325)</option>
-                <option value="0.5">,50 (324,50)</option>
-                <option value="0.9">,90 (324,90)</option>
-                <option value="0.95">,95 (324,95)</option>
-                <option value="0.99">,99 (324,99)</option>
-                <option value="9">A 9 (329)</option>
-              </select>
-            </label>
-          </div>
-          <p class="pr-state" id="pr-state"></p>
-          <div class="pr-actions">
-            <button class="btn" type="button" id="pr-reset" hidden>Back to my agreed margins</button>
-            <button class="btn primary" type="button" id="pr-save" disabled>Save margins</button>
+        <div class="pr-card pr-margins">
+          <div class="pm-grid">
+            <div>
+              <h2>Your pricing margins</h2>
+              <p class="sub" id="pr-margin-use">Set the margin added to the Lojiq price. These margins apply to Lojiq Stock pricing, Autopricing and newly added products.</p>
+              <table class="pr-bands">
+                <thead><tr><th>Lojiq price range</th><th class="num">Your margin</th><th class="act"></th></tr></thead>
+                <tbody id="pr-bands"></tbody>
+              </table>
+              <div class="pr-row">
+                <button class="pr-addrange" type="button" id="pr-add-band">
+                  <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1.5v9M1.5 6h9" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" fill="none"/></svg>
+                  Add price range
+                </button>
+                <label class="pr-endlabel">Price ending
+                  <select class="select" id="pr-ending">
+                    <option value="0">Whole euros (325)</option>
+                    <option value="0.5">,50 (324,50)</option>
+                    <option value="0.9">,90 (324,90)</option>
+                    <option value="0.95">,95 (324,95)</option>
+                    <option value="0.99">,99 (324,99)</option>
+                    <option value="9">A 9 (329)</option>
+                  </select>
+                </label>
+              </div>
+              <div class="pr-actions">
+                <p class="pr-state" id="pr-state"></p>
+                <button class="pr-linkbtn" type="button" id="pr-reset" hidden>Reset to agreed margins</button>
+                <button class="btn primary" type="button" id="pr-save" disabled>Save margins</button>
+              </div>
+              <div class="pr-info" role="note">
+                <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.6" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M8 7.2v4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><circle cx="8" cy="4.9" r="0.9" fill="currentColor"/></svg>
+                <div>
+                  <strong>When will my prices update?</strong>
+                  <ul>
+                    <li><b>Lojiq Stock:</b> within 30 minutes.</li>
+                    <li><b>Autopricing:</b> within 6 hours.</li>
+                  </ul>
+                </div>
+              </div>
+            </div>
+
+            <aside class="pm-preview" aria-label="Live pricing preview">
+              <h3>Live pricing preview</h3>
+              <p class="sub">See how your margin settings affect your retail price.</p>
+              <label class="pv-in">Lojiq price
+                <span class="money"><i>€</i><input id="pv-price" type="number" min="1" step="1" inputmode="decimal" value="150" aria-label="Example Lojiq price"></span>
+              </label>
+              <dl class="pv-lines">
+                <div><dt>Your margin<small id="pv-range"></small></dt><dd id="pv-margin">—</dd></div>
+                <div><dt>Price ending<small id="pv-ending-name"></small></dt><dd id="pv-ending">—</dd></div>
+              </dl>
+              <div class="pv-total"><span>Retail price</span><strong id="pv-total">—</strong></div>
+              <p class="pv-note" id="pv-note">Includes changes you have not saved yet.</p>
+            </aside>
           </div>
         </div>
 
@@ -2300,8 +2374,8 @@
       : "Ask us about the plans in your Lojiq Discord channel.";
 
     $("pr-margin-use").textContent = info.price_sync
-      ? "What you add on top of the Lojiq price. Used for sizes with Lojiq Stock on Lojiq pricing, for autopricing, and for new products."
-      : "What you add on top of the Lojiq price. Used to price new products once, and for products on autopricing.";
+      ? "Set the margin added to the Lojiq price. These margins apply to Lojiq Stock pricing, Autopricing and newly added products."
+      : "Set the margin added to the Lojiq price. These margins apply to Autopricing and newly added products.";
 
     const rows = pr.bands.map((b, i) => {
       /*
@@ -2311,14 +2385,14 @@
       const next = pr.bands[i + 1];
       const from = `<span class="from" data-from="${i}">${esc(euro(Number(b.from) || 0))}</span>`;
       const range = next
-        ? `<span class="to">to</span>€ <input class="input" type="number" min="1" step="1" inputmode="decimal" data-band="${i}" data-field="upto" value="${esc(next.from)}" data-old="${esc(next.from)}" aria-label="Band up to">`
-        : `<span class="to">and up</span>`;
+        ? `<span class="dash">–</span><span class="money"><i>€</i><input type="number" min="1" step="1" inputmode="decimal" data-band="${i}" data-field="upto" value="${esc(next.from)}" data-old="${esc(next.from)}" aria-label="Range up to"></span>`
+        : `<span class="andup">and up</span>`;
       const agreed = agreedAt(Number(b.from) || 0);
       const low = agreed !== null && Number(b.margin) < agreed;
       return `<tr class="${low ? "haswarn" : ""}">
-          <td>${from} ${range}</td>
-          <td class="num">€ <input class="input" type="number" min="0" step="0.5" inputmode="decimal" data-band="${i}" data-field="margin" value="${esc(b.margin)}" aria-label="Margin"></td>
-          <td class="num">${i === 0 ? "" : `<button class="x" type="button" data-drop="${i}" aria-label="Remove this band">×</button>`}</td>
+          <td><span class="range">${from}${range}</span></td>
+          <td class="num"><span class="money"><i>€</i><input type="number" min="0" step="0.5" inputmode="decimal" data-band="${i}" data-field="margin" value="${esc(b.margin)}" aria-label="Margin"></span></td>
+          <td class="act">${i === 0 ? "" : `<button class="x" type="button" data-drop="${i}" aria-label="Remove this price range">×</button>`}</td>
         </tr>` + (low ? `<tr class="warnrow"><td colspan="3">Below your agreed margin (${esc(euro(agreed))}): Lojiq may struggle to source products, resulting in a lower fulfillment rate.</td></tr>` : "");
     });
     $("pr-bands").innerHTML = rows.join("");
@@ -2326,12 +2400,13 @@
     const changed = prKey() !== pr.saved;
     $("pr-save").disabled = !changed;
     $("pr-reset").hidden = !info.saved;
-    $("pr-state").className = "pr-state" + (info.saved && !changed ? " saved" : "");
+    $("pr-state").className = "pr-state" + (changed ? " unsaved" : "");
     $("pr-state").textContent = changed
       ? "Not saved yet."
       : info.saved
-        ? "These are your own margins. Prices follow on our next pass, within half an hour; autopricing within six hours."
-        : "These are your agreed margins with Lojiq. Change and save them to make them your own.";
+        ? "Your own margins."
+        : "Your agreed margins with Lojiq.";
+    drawPreview();
 
     const used = Number(info.used) || 0;
     const limit = Number(info.free_limit) || 10;
@@ -2344,6 +2419,41 @@
            <p class="pr-state">${used >= limit ? "All free products are used. Turn one off in My products to put another on, or get autopricing for your whole catalogue above." : `${limit - used} more can go on autopricing for free.`}</p>`
         : `<p class="pr-state">Autopricing needs orders through the Lojiq integration.</p>`;
   }
+
+  /*
+    Live pricing preview. The retail price comes from storeBandPrice, the
+    very function the consignment push and autopricing price with (served
+    from vendor/ as is), on the bands and price ending as they stand on the
+    page - saved or not.
+  */
+  let pricingLib = null;
+  import("/vendor/storePricing.js").then((lib) => { pricingLib = lib; drawPreview(); }).catch(() => {});
+
+  const ENDING_NAMES = { 0: "Whole euros", 0.5: ",50", 0.9: ",90", 0.95: ",95", 0.99: ",99", 9: "Ends in 9" };
+
+  function drawPreview() {
+    if (!pricingLib || !pr.info) return;
+    const basis = Number($("pv-price").value);
+    const bands = pricingLib.readStoreMargins(pr.bands);
+    const ending = Number($("pr-ending").value) || 0;
+    const fields = { "Price Ending": ending };
+    const total = basis > 0 && bands.length ? pricingLib.storeBandPrice({ basis, bands, merchantFields: fields }) : null;
+
+    // The band storeBandPrice picks: the last one starting at or below the price.
+    const index = bands.length ? Math.max(bands.findLastIndex((b) => basis >= b.from), 0) : -1;
+    const band = bands[index];
+    const next = bands[index + 1];
+    $("pv-range").textContent = band ? (next ? `${euro(band.from)} – ${euro(next.from)}` : `${euro(band.from)} and up`) : "";
+    $("pv-margin").textContent = band && total !== null ? "+ " + euro(band.margin) : "—";
+    const shift = band && total !== null ? Math.round((total - basis - band.margin) * 100) / 100 : null;
+    $("pv-ending-name").textContent = ENDING_NAMES[ending] || "Ends in " + ending;
+    $("pv-ending").textContent = shift === null ? "—" : "+ " + euro(shift);
+    $("pv-total").textContent = total === null ? "—" : euro(total);
+    const unsaved = prKey() !== pr.saved || String(ending) !== String(Number(pr.info.price_ending) || 0);
+    $("pv-note").textContent = unsaved ? "Includes changes you have not saved yet." : "With your current settings.";
+  }
+
+  $("pv-price").addEventListener("input", drawPreview);
 
   async function loadPricing() {
     try {
@@ -2377,8 +2487,9 @@
     // Only the buttons and the text below; redrawing the table would take the cursor away.
     const changed = prKey() !== pr.saved;
     $("pr-save").disabled = !changed;
-    $("pr-state").className = "pr-state";
+    $("pr-state").className = "pr-state" + (changed ? " unsaved" : "");
     $("pr-state").textContent = changed ? "Not saved yet." : "";
+    drawPreview();
   });
 
   // On leaving a field: an end has to lie between its own start and the next end.
@@ -2446,6 +2557,7 @@
 
   $("pr-ending").addEventListener("change", async (event) => {
     const select = event.target;
+    drawPreview();
     select.disabled = true;
     try {
       await api("/api/pricing/price-ending", {
@@ -2460,6 +2572,7 @@
       say(err.message === "LOGIN" ? "Please log in again first." : err.message);
     }
     select.disabled = false;
+    drawPreview();
   });
 
   /*

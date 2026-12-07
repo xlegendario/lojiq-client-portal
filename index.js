@@ -60,6 +60,11 @@ app.get("/store-signup", (_req, res) => {
   res.sendFile(path.join(__dirname, "public", "store-signup.html"));
 });
 
+// The page prices its live preview with the same code as the push (vendor/storePricing.js imports nothing).
+app.get("/vendor/storePricing.js", (_req, res) => {
+  res.type("text/javascript").sendFile(path.join(__dirname, "vendor", "storePricing.js"));
+});
+
 app.use(express.static(path.join(__dirname, "public")));
 /*
  * One parser for the whole service, at Express's own 100kb, and that is
