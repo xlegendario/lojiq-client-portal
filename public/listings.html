@@ -2364,7 +2364,7 @@
       return `<div class="plan${p.featured ? " featured" : ""}">
           ${p.badge ? `<span class="badge">${esc(p.badge)}</span>` : ""}
           <div class="name">${esc(p.name || "")}</div>
-          <div class="price"><strong>€${esc(p.price)}</strong><span>/ month</span></div>
+          <div class="price"><strong>€${esc(p.price)}</strong><span>/ month excl. VAT</span></div>
           <div class="freq">${times} ${times === 1 ? "update" : "updates"} per week</div>
           <button class="btn${p.featured ? " primary" : ""}" type="button" data-plan="${esc(times)}" data-name="${esc(p.name || "")}">Choose plan</button>
         </div>`;
