@@ -151,6 +151,32 @@
   .ap-status { border: 1px solid var(--border); background: var(--panel); border-radius: 11px; padding: 10px 12px; margin-bottom: 12px; font-size: 13px; }
   .ap-status.test { border-color: rgba(245, 165, 36, 0.45); }
   .ap-status.live { border-color: rgba(34, 197, 94, 0.45); }
+  .pr-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 16px; align-items: start; }
+  .pr-card { border: 1px solid var(--border); background: var(--panel); border-radius: 14px; padding: 20px; }
+  .pr-card h2 { margin: 0 0 4px; font-size: 16px; }
+  .pr-card .sub { margin: 0 0 14px; color: var(--muted); font-size: 13px; }
+  .pr-upsell { border: 1px solid var(--primary); background: #0F1A2B; border-radius: 14px; padding: 20px; margin-bottom: 16px; display: flex; flex-wrap: wrap; gap: 18px 28px; align-items: center; }
+  .pr-upsell .what { flex: 1 1 320px; }
+  .pr-upsell strong { font-size: 15px; }
+  .pr-upsell p { margin: 4px 0 0; color: #B9C6DA; font-size: 13px; }
+  .pr-plans { flex: 1 1 280px; display: grid; gap: 6px; font-size: 13px; }
+  .pr-plans div { display: flex; justify-content: space-between; gap: 12px; }
+  .pr-bands { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .pr-bands th { text-align: left; color: var(--muted); font-size: 12px; font-weight: 600; padding: 0 0 6px; border-bottom: 1px solid var(--border); }
+  .pr-bands th.num, .pr-bands td.num { text-align: right; }
+  .pr-bands td { padding: 7px 0; border-bottom: 1px solid #1F1F24; vertical-align: middle; }
+  .pr-bands tr.warnrow td { border-bottom: 1px solid #1F1F24; padding: 0 0 8px; color: #FCA5A5; font-size: 12px; }
+  .pr-bands tr.haswarn td { border-bottom: 0; }
+  .pr-bands .input { width: 86px; text-align: right; padding: 5px 8px; }
+  .pr-bands .to { color: var(--muted); }
+  .pr-bands .x { background: none; border: 0; color: var(--muted); cursor: pointer; font-size: 16px; padding: 0 4px; }
+  .pr-bands .x:hover { color: var(--red); }
+  .pr-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 14px; font-size: 13px; }
+  .pr-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 14px; }
+  .pr-meter { height: 8px; border-radius: 99px; background: var(--border); overflow: hidden; margin: 6px 0 12px; }
+  .pr-meter span { display: block; height: 100%; border-radius: 99px; background: var(--primary); }
+  .pr-state { font-size: 12.5px; color: var(--muted); margin: 10px 0 0; }
+  .pr-state.saved { color: var(--green); }
   .ap-margins { border: 1px solid var(--border); background: var(--panel); border-radius: 11px; padding: 10px 12px; margin-bottom: 14px; }
   .ap-margins summary { cursor: pointer; font-weight: 600; }
   .ap-margins table { max-width: 420px; margin: 8px 0; }
@@ -284,6 +310,7 @@
     <div class="tabs" role="tablist">
       <button class="tab" role="tab" data-tab="add" aria-selected="true">Add products</button>
       <button class="tab" role="tab" data-tab="mine" aria-selected="false">My products <span class="n" id="n-mine"></span></button>
+      <button class="tab" role="tab" data-tab="pricing" aria-selected="false" id="tab-btn-pricing" hidden>Pricing</button>
       <button class="tab" role="tab" data-tab="suggested" aria-selected="false" id="tab-btn-suggested" hidden>Suggested <span class="n" id="n-suggested"></span></button>
       <button class="tab" role="tab" data-tab="autopricing" aria-selected="false" id="tab-btn-autopricing" hidden>Autopricing <span class="n" id="n-autopricing"></span></button>
     </div>
@@ -415,11 +442,56 @@
       <div class="rows" id="rows-suggested"><p class="loading">Loading&hellip;</p></div>
     </section>
 
+    <section id="tab-pricing" hidden>
+      <div class="pr-upsell" id="pr-upsell" hidden>
+        <div class="what">
+          <strong>Autopricing for your whole catalogue</strong>
+          <p>Every product priced against the market (StockX, GOAT) plus your margins, on every size, every day. No limit of 10.</p>
+        </div>
+        <div class="pr-plans" id="pr-plans"></div>
+      </div>
+
+      <div class="pr-grid">
+        <div class="pr-card">
+          <h2>Your margins</h2>
+          <p class="sub" id="pr-margin-use">What you add on top of the Lojiq price.</p>
+          <table class="pr-bands">
+            <thead><tr><th>Lojiq price</th><th class="num">Your margin</th><th></th></tr></thead>
+            <tbody id="pr-bands"></tbody>
+          </table>
+          <div class="pr-row">
+            <button class="btn" type="button" id="pr-add-band">Add a price band</button>
+            <label style="display: flex; gap: 8px; align-items: center">Prices end in
+              <select class="select" id="pr-ending">
+                <option value="0">Whole euros (325)</option>
+                <option value="0.5">,50 (324,50)</option>
+                <option value="0.9">,90 (324,90)</option>
+                <option value="0.95">,95 (324,95)</option>
+                <option value="0.99">,99 (324,99)</option>
+                <option value="9">A 9 (329)</option>
+              </select>
+            </label>
+          </div>
+          <p class="pr-state" id="pr-state"></p>
+          <div class="pr-actions">
+            <button class="btn" type="button" id="pr-reset" hidden>Back to my agreed margins</button>
+            <button class="btn primary" type="button" id="pr-save" disabled>Save margins</button>
+          </div>
+        </div>
+
+        <div class="pr-card">
+          <h2>Autopricing</h2>
+          <p class="sub">Market prices (StockX, GOAT) plus your margins, on every size, updated every day. Sizes with your own price keep it. Turn it on per product in My products.</p>
+          <div id="pr-free"></div>
+        </div>
+      </div>
+    </section>
+
     <section id="tab-autopricing" hidden>
       <p class="ap-intro">
         Autopricing prices every size of your active products from what a pair really costs:
         the StockX price with VAT, or the GOAT price with shipping, whichever gives the lower price,
-        plus your own margin below. Sizes with a Custom Price keep it. Sizes without a recent market
+        plus your margins from the Pricing tab. Sizes with a Custom Price keep it. Sizes without a recent market
         price are left as they are.
       </p>
       <div class="ap-status" id="ap-status"></div>
@@ -684,6 +756,7 @@
       const answer = await api("/api/catalogue/mine?" + query);
 
       mine.flags = { price_sync: Boolean(answer.price_sync), autopricing: Boolean(answer.autopricing) };
+      const freeNote = answer.autopricing_subscribed ? "" : ` (free for ${Number(answer.autopricing_free) || 10} products, see Pricing)`;
       state.priceSync = mine.flags.price_sync;
       state.mine.total = Number(answer.total) || 0;
       state.mine.items = more ? state.mine.items.concat(answer.items || []) : (answer.items || []);
@@ -694,10 +767,10 @@
       $("note-mine").hidden = false;
       $("note-mine").textContent = mine.flags.price_sync
         ? "Lojiq: sizes with Lojiq Stock sell at our price, the other sizes keep yours. Custom: your prices stay on every size, and you can change them here." +
-          (mine.flags.autopricing ? " Autopricing: every size priced from the market with your margins." : "") +
+          (mine.flags.autopricing ? " Autopricing: every size priced from the market with your margins" + freeNote + "." : "") +
           " Changes reach your shop within half an hour."
         : "Lojiq does not change your prices: the prices shown are yours, set in Shopify." +
-          (mine.flags.autopricing ? " Autopricing prices a product for you once you switch it on." : "");
+          (mine.flags.autopricing ? " Autopricing prices a product for you once you switch it on" + freeNote + "." : "");
 
       drawMine();
       if (mine.open) paintMineDrawer();
@@ -1558,6 +1631,7 @@
     $("tab-add").hidden = state.tab !== "add";
     $("tab-suggested").hidden = state.tab !== "suggested";
     $("tab-autopricing").hidden = state.tab !== "autopricing";
+    $("tab-pricing").hidden = state.tab !== "pricing";
 
     if (state.tab === "mine" && !state.mine.loaded) { state.mine.loaded = true; loadMine(); }
     if (state.tab !== "add" && add.open) closeProduct();
@@ -1566,6 +1640,7 @@
     drawMineSelbar();
     if (state.tab === "suggested" && !state.suggested.loaded) { state.suggested.loaded = true; loadSuggested(); }
     if (state.tab === "autopricing" && !ap.loaded) { ap.loaded = true; loadAp(); }
+    if (state.tab === "pricing") loadPricing();
   });
 
   $("rows-mine").addEventListener("click", (event) => {
@@ -2082,6 +2157,8 @@
     ap.bands = answer.bands || [];
     drawBands();
     apEnding(answer.price_ending);
+    // Margins and price ending live in the Pricing tab now; this tab is the preview and going live.
+    $("ap-margins").style.display = "none";
     $("tab-btn-autopricing").hidden = false;
   }).catch(() => {});
 
@@ -2119,6 +2196,173 @@
       select.disabled = false;
     }
   });
+  /* ------------------------------------------------------------ pricing */
+
+  /*
+    The Pricing tab: the store's margins (one set for Lojiq Stock and
+    autopricing), its price ending, and how many of its free autopricing
+    products are used. A store without the subscription sees the offer on top.
+  */
+  const pr = { info: null, bands: [], saved: "[]" };
+
+  // The agreed margin at a Lojiq price: the last agreement band at or below it.
+  function agreedAt(basis) {
+    const list = pr.info?.agreement || [];
+    let found = list[0];
+    for (const b of list) if (basis >= b.from) found = b;
+    return found ? found.margin : null;
+  }
+
+  const prKey = () => JSON.stringify(pr.bands.map((b) => [Number(b.from), Number(b.margin)]));
+
+  function drawPricing() {
+    const info = pr.info;
+    if (!info) return;
+
+    $("pr-upsell").hidden = info.subscribed;
+    $("pr-plans").innerHTML = (info.plans || []).length
+      ? info.plans.map((p) => `<div><span>${esc(p.name)}</span><strong>${esc(p.price)}</strong></div>`).join("")
+      : `<div><span>Ask us about the plans in your Lojiq Discord channel.</span></div>`;
+
+    $("pr-margin-use").textContent = info.price_sync
+      ? "What you add on top of the Lojiq price. Used for sizes with Lojiq Stock on Lojiq pricing, for autopricing, and for new products."
+      : "What you add on top of the Lojiq price. Used to price new products once, and for products on autopricing.";
+
+    const rows = pr.bands.map((b, i) => {
+      const next = pr.bands[i + 1];
+      const range = next ? `<span class="to">up to ${esc(euro(Number(next.from)))}</span>` : `<span class="to">and up</span>`;
+      const from = i === 0
+        ? `<span>${esc(euro(0))}</span>`
+        : `<input class="input" type="number" min="1" step="1" inputmode="decimal" data-band="${i}" data-field="from" value="${esc(b.from)}" aria-label="Band from">`;
+      const agreed = agreedAt(Number(b.from) || 0);
+      const low = agreed !== null && Number(b.margin) < agreed;
+      return `<tr class="${low ? "haswarn" : ""}">
+          <td>${from} ${range}</td>
+          <td class="num">€ <input class="input" type="number" min="0" step="0.5" inputmode="decimal" data-band="${i}" data-field="margin" value="${esc(b.margin)}" aria-label="Margin"></td>
+          <td class="num">${i === 0 ? "" : `<button class="x" type="button" data-drop="${i}" aria-label="Remove this band">×</button>`}</td>
+        </tr>` + (low ? `<tr class="warnrow"><td colspan="3">Below your agreed margin (${esc(euro(agreed))}): Lojiq may struggle to source products, resulting in a lower fulfillment rate.</td></tr>` : "");
+    });
+    $("pr-bands").innerHTML = rows.join("");
+
+    const changed = prKey() !== pr.saved;
+    $("pr-save").disabled = !changed;
+    $("pr-reset").hidden = !info.saved;
+    $("pr-state").className = "pr-state" + (info.saved && !changed ? " saved" : "");
+    $("pr-state").textContent = changed
+      ? "Not saved yet."
+      : info.saved
+        ? "These are your own margins. Prices follow on our next pass, within half an hour; autopricing within six hours."
+        : "These are your agreed margins with Lojiq. Change and save them to make them your own.";
+
+    const used = Number(info.used) || 0;
+    const limit = Number(info.free_limit) || 10;
+    $("pr-free").innerHTML = info.subscribed
+      ? `<div style="font-size: 13px"><strong>Autopricing is on for your whole catalogue.</strong></div>
+         <p class="pr-state">Every product you put on autopricing counts, with no limit. The Autopricing tab shows what your prices become before they go live.</p>`
+      : info.free
+        ? `<div style="font-size: 13px">${used} of ${limit} free products used</div>
+           <div class="pr-meter"><span style="width: ${Math.min(used / limit, 1) * 100}%"></span></div>
+           <p class="pr-state">${used >= limit ? "All free products are used. Turn one off in My products to put another on, or get autopricing for your whole catalogue above." : `${limit - used} more can go on autopricing for free.`}</p>`
+        : `<p class="pr-state">Autopricing needs orders through the Lojiq integration.</p>`;
+  }
+
+  async function loadPricing() {
+    try {
+      const info = await api("/api/pricing");
+      if (!info.connected) return;
+      pr.info = info;
+      pr.bands = (info.bands || []).map((b) => ({ from: b.from, margin: b.margin }));
+      pr.saved = info.saved ? prKey() : "";
+      const select = $("pr-ending");
+      const wanted = String(Number(info.price_ending) || 0);
+      if (![...select.options].some((o) => o.value === wanted)) select.add(new Option("Ends in " + wanted, wanted));
+      select.value = wanted;
+      drawPricing();
+    } catch (err) {
+      say(err.message === "LOGIN" ? "Please log in again first." : err.message);
+    }
+  }
+
+  $("pr-bands").addEventListener("input", (event) => {
+    const input = event.target.closest("input[data-band]");
+    if (!input) return;
+    pr.bands[Number(input.dataset.band)][input.dataset.field] = input.value;
+    // Only the buttons and the text below; redrawing the table would take the cursor away.
+    const changed = prKey() !== pr.saved;
+    $("pr-save").disabled = !changed;
+    $("pr-state").className = "pr-state";
+    $("pr-state").textContent = changed ? "Not saved yet." : "";
+  });
+
+  // On leaving a field: sort the bands and show the warnings again.
+  $("pr-bands").addEventListener("change", () => {
+    pr.bands.sort((a, b) => Number(a.from) - Number(b.from));
+    drawPricing();
+  });
+
+  $("pr-bands").addEventListener("click", (event) => {
+    const drop = event.target.closest("[data-drop]");
+    if (!drop) return;
+    pr.bands.splice(Number(drop.dataset.drop), 1);
+    drawPricing();
+  });
+
+  $("pr-add-band").addEventListener("click", () => {
+    const last = pr.bands[pr.bands.length - 1] || { from: 0, margin: 25 };
+    pr.bands.push({ from: Number(last.from) + 100, margin: Number(last.margin) });
+    drawPricing();
+  });
+
+  $("pr-reset").addEventListener("click", () => {
+    pr.bands = (pr.info?.agreement || []).map((b) => ({ ...b }));
+    drawPricing();
+  });
+
+  $("pr-save").addEventListener("click", async (event) => {
+    const button = event.currentTarget;
+    const bands = pr.bands.map((b) => ({ from: Number(b.from), margin: Number(b.margin) }));
+    if (bands.some((b) => !Number.isFinite(b.from) || !Number.isFinite(b.margin) || b.margin < 0)) {
+      return say("Every band needs a price and a margin of €0 or more.");
+    }
+    button.disabled = true;
+    try {
+      const answer = await api("/api/pricing/margins", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ bands })
+      });
+      pr.bands = answer.bands.map((b) => ({ ...b }));
+      pr.info.saved = true;
+      pr.saved = prKey();
+      say("Margins saved.");
+    } catch (err) {
+      say(err.message === "LOGIN" ? "Please log in again first." : err.message);
+    }
+    drawPricing();
+  });
+
+  $("pr-ending").addEventListener("change", async (event) => {
+    const select = event.target;
+    select.disabled = true;
+    try {
+      await api("/api/pricing/price-ending", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ending: Number(select.value) })
+      });
+      pr.info.price_ending = Number(select.value);
+      say("Price ending saved. Prices follow on our next pass.");
+    } catch (err) {
+      select.value = String(Number(pr.info?.price_ending) || 0);
+      say(err.message === "LOGIN" ? "Please log in again first." : err.message);
+    }
+    select.disabled = false;
+  });
+
+  // The Pricing tab for every store connected to Shopify.
+  api("/api/pricing").then((info) => {
+    if (info.connected) $("tab-btn-pricing").hidden = false;
+  }).catch(() => {});
 </script>
   <script src="/shift-select.js"></script>
 </body>

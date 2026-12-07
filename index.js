@@ -15,7 +15,8 @@ import { createSavedFilters } from "./admin/adminFilters.js";
 import { suggestedItems } from "./shelfSuggested.js";
 import { cachedRead, categoryOf, createStockCache, normSku, query, sizePrices, summarise, trendingSkus } from "./catalogueAdd.js";
 import { modelFor } from "./vendor/models.js";
-import { minimumSellingPrice } from "./vendor/storePricing.js";
+import { STORE_MARGINS, readStoreMargins, sellingPriceFor } from "./vendor/storePricing.js";
+import { startBands } from "./vendor/storeMargins.js";
 
 dotenv.config();
 
@@ -1951,10 +1952,15 @@ async function storePricingFlags(merchantId) {
   const record = await airtable(AIRTABLE_MERCHANTS_TABLE).find(merchantId).catch(() => null);
   const fields = record?.fields || {};
 
+  const access = autopricingAccess(fields);
+
   return {
     price_sync: Boolean(fields["Price Sync?"]),
     product_sync: Boolean(fields["Product Sync?"]),
-    autopricing: Boolean(fields["Autopricing?"])
+    // Autopricing per product in My products: the subscription, or the free products.
+    autopricing: access.subscribed || access.free,
+    autopricing_subscribed: access.subscribed,
+    autopricing_free: FREE_AUTOPRICING
   };
 }
 
@@ -2277,9 +2283,8 @@ app.post("/api/catalogue/price-mode", express.json({ limit: "50kb" }), async (re
     }
 
     if (mode === "autopricing") {
-      const settings = await autopricingSettings(merchantId);
-      if (!settings) return res.status(403).json({ error: "Autopricing is not switched on for your store." });
-      if (settings.preparing) return res.status(409).json({ error: PREPARING });
+      const refused = await refuseAutopricing(merchantId, skus);
+      if (refused) return res.status(refused.status).json({ error: refused.error });
     }
 
     const forStore = `merchant_record_id=eq.${encodeURIComponent(merchantId)}`;
@@ -2357,6 +2362,18 @@ async function merchantFieldsFor(merchantId) {
   return record?.fields || {};
 }
 
+/*
+ * The store's Merchants fields with its own margins from the Pricing tab on
+ * them, when it saved those for its Lojiq Stock: the selling prices shown
+ * here are then the ones the consignment push will set (sellingPriceFor).
+ */
+async function pricingFieldsFor(merchantId) {
+  const [fields, row] = await Promise.all([merchantFieldsFor(merchantId), storeMarginsRow(merchantId)]);
+  const margins = row?.lojiq_stock === true ? readStoreMargins(row.margin_bands) : [];
+
+  return margins.length ? { ...fields, [STORE_MARGINS]: margins } : fields;
+}
+
 app.get("/api/catalogue/add", async (req, res) => {
   try {
     const merchantId = await shelfMerchantId(req, res);
@@ -2369,7 +2386,7 @@ app.get("/api/catalogue/add", async (req, res) => {
     const [stock, scores, fields, carried, choices, trends] = await Promise.all([
       catalogueStock(),
       networkScores(),
-      merchantFieldsFor(merchantId),
+      pricingFieldsFor(merchantId),
       readAllRows(`store_catalogue_products?select=sku&merchant_record_id=eq.${id}&order=sku.asc`),
       readAllRows(`store_catalogue_choices?select=sku,choice,status&merchant_record_id=eq.${id}&order=sku.asc`),
       readAllRows(`store_trend_suggestions?select=sku,name,brand,model,score,market_price,picture_url&merchant_record_id=eq.${id}&dismissed_at=is.null&order=score.desc,sku.asc`)
@@ -2415,7 +2432,7 @@ app.get("/api/catalogue/add", async (req, res) => {
             sizes_slow: 0,
             pairs: 0,
             lojiq_from: market,
-            selling_from: market === null ? null : minimumSellingPrice({ buyingPrice: market, vatType: "MARGIN", merchantFields: fields }),
+            selling_from: market === null ? null : sellingPriceFor({ buyingPrice: market, vatType: "MARGIN", merchantFields: fields }),
             estimate: true,
             is_new: false,
             first_seen: null
@@ -2530,7 +2547,7 @@ app.get("/api/catalogue/add/sizes", async (req, res) => {
     const sku = catalogueSku(req.query.sku);
     if (!sku) return res.status(400).json({ error: "Which product?" });
 
-    const [stock, fields] = await Promise.all([catalogueStock(), merchantFieldsFor(merchantId)]);
+    const [stock, fields] = await Promise.all([catalogueStock(), pricingFieldsFor(merchantId)]);
     const product = stock.find((p) => p.sku === sku);
 
     res.json({
@@ -2728,7 +2745,7 @@ app.get("/api/catalogue/product", async (req, res) => {
     for (const row of active) sizeCount.set(asText(row.size).trim(), (sizeCount.get(asText(row.size).trim()) || 0) + 1);
     const doubled = [...sizeCount.values()].some((n) => n > 1);
 
-    const [fields, ourStock] = await Promise.all([merchantFieldsFor(merchantId), catalogueStock().catch(() => [])]);
+    const [fields, ourStock] = await Promise.all([pricingFieldsFor(merchantId), catalogueStock().catch(() => [])]);
     const product = sku ? ourStock.find((p) => p.sku === sku) : null;
     const lojiqOf = new Map((product?.sizes || []).map((s) => [s.size, sizePrices(s, fields).lojiq]));
     const deliveryOf = new Map((product?.sizes || []).map((s) => [s.size, s.fast ? "48h" : "3-5 days"]));
@@ -2828,6 +2845,229 @@ app.post("/api/catalogue/choose", express.json({ limit: "10kb" }), async (req, r
   } catch (err) {
     console.error("Failed to save a catalogue choice:", err);
     res.status(500).json({ error: "Could not save that", details: err.message });
+  }
+});
+
+/* ------------------------------------------------------------------ *
+ * Pricing (Product Catalog > Pricing)
+ *
+ * One set of margins per store (Dario, 06-12-2026), in autoprice_settings:
+ * what it adds on top of the Lojiq price, per band of that price. Saved here,
+ * lojiq_stock goes on and the consignment push prices our pairs in this shop
+ * with them; autopricing always uses them. Until a store saves, it is priced
+ * on its agreement (the Firm Range in Merchants), and the tab shows that
+ * agreement turned into bands (startBands) as its starting point.
+ *
+ * Autopricing: free for FREE_AUTOPRICING products for every store we can
+ * reach in Shopify (a token, orders through the API or both - not a store
+ * that only orders by hand). Autopricing? in Merchants is the subscription:
+ * every product, no limit. We tick it; the store cannot.
+ * ------------------------------------------------------------------ */
+
+// KEEP IN STEP with FREE_AUTOPRICING in shopify-active-product-sync autopriceRun.js.
+const FREE_AUTOPRICING = 10;
+
+/*
+ * The plans offered to a store without the subscription. Empty until the
+ * prices are set: the tab then shows the offer without prices.
+ *   { name: "Up to 250 products", price: "€29 / month" }
+ */
+const AUTOPRICING_PLANS = [];
+
+function autopricingAccess(fields = {}) {
+  const connected = Boolean(asText(fields["Shopify Store URL"]).trim() && asText(fields["Shopify Token"]).trim());
+  const intake = asText(fields["Order Intake"]).trim().toLowerCase();
+
+  return {
+    connected,
+    subscribed: Boolean(fields["Autopricing?"]),
+    free: connected && intake !== "manual"
+  };
+}
+
+// The store's margins row, or null. lojiq_stock is read when the column is there.
+async function storeMarginsRow(merchantId) {
+  const forStore = `merchant_record_id=eq.${encodeURIComponent(merchantId)}`;
+  const rows = await supabaseCall(`autoprice_settings?select=margin_bands,lojiq_stock,updated_at&${forStore}`)
+    .catch(() => supabaseCall(`autoprice_settings?select=margin_bands,updated_at&${forStore}`))
+    .catch(() => null);
+
+  return Array.isArray(rows) && rows[0] ? rows[0] : null;
+}
+
+/*
+ * A store that turns on autopricing without a margins row gets one, from its
+ * agreement, so the next run can price it. Not saved as its own (lojiq_stock
+ * stays off): its Lojiq Stock keeps the agreement until it saves margins.
+ */
+async function ensureMarginsRow(merchantId, fields) {
+  if (await storeMarginsRow(merchantId)) return true;
+
+  const bands = startBands(fields);
+  if (!bands.length) return false;
+
+  await supabaseCall("autoprice_settings?on_conflict=merchant_record_id", {
+    method: "POST",
+    headers: { Prefer: "resolution=ignore-duplicates,return=minimal" },
+    body: JSON.stringify({ merchant_record_id: merchantId, margin_bands: bands })
+  });
+
+  return true;
+}
+
+async function liveAutopricing(merchantId) {
+  const rows = await supabaseCall(
+    `autoprice_live?select=sku&merchant_record_id=eq.${encodeURIComponent(merchantId)}&order=sku.asc&limit=1000`
+  ).catch(() => []);
+
+  return new Set((rows || []).map((r) => catalogueSku(r.sku)).filter(Boolean));
+}
+
+/*
+ * Why these products cannot go on autopricing, or null when they can. Without
+ * the subscription, at most FREE_AUTOPRICING products in all.
+ */
+async function refuseAutopricing(merchantId, skus) {
+  const fields = await merchantFieldsFor(merchantId);
+  const access = autopricingAccess(fields);
+
+  if (!access.subscribed && !access.free) {
+    return { status: 403, error: "Autopricing needs your Shopify connected to Lojiq." };
+  }
+
+  if (!(await ensureMarginsRow(merchantId, fields).catch(() => false))) {
+    return { status: 409, error: "Set your margins in the Pricing tab first." };
+  }
+
+  if (access.subscribed) return null;
+
+  const live = await liveAutopricing(merchantId);
+  const adding = [...new Set(skus.map(catalogueSku))].filter((sku) => sku && !live.has(sku));
+
+  if (live.size + adding.length > FREE_AUTOPRICING) {
+    const left = Math.max(FREE_AUTOPRICING - live.size, 0);
+
+    return {
+      status: 409,
+      error: `Autopricing is free for ${FREE_AUTOPRICING} products and ${live.size} are on it` +
+        (left ? `, so ${left} more can go on.` : ".") +
+        " For more, see the Pricing tab."
+    };
+  }
+
+  return null;
+}
+
+function agreementBands(fields) {
+  return startBands(fields).map((b) => ({ from: b.from, margin: b.margin }));
+}
+
+app.get("/api/pricing", async (req, res) => {
+  try {
+    const merchantId = await shelfMerchantId(req, res);
+
+    if (!merchantId) return;
+
+    const fields = await merchantFieldsFor(merchantId);
+    const access = autopricingAccess(fields);
+
+    if (!access.connected) return res.json({ ok: true, connected: false });
+
+    const [row, live] = await Promise.all([storeMarginsRow(merchantId), liveAutopricing(merchantId)]);
+    const agreement = agreementBands(fields);
+    const saved = row?.lojiq_stock === true;
+    const own = cleanBands(row?.margin_bands);
+
+    res.json({
+      ok: true,
+      connected: true,
+      price_sync: Boolean(fields["Price Sync?"]),
+      subscribed: access.subscribed,
+      free: access.free,
+      free_limit: FREE_AUTOPRICING,
+      used: live.size,
+      // Its own margins when it has a row (saved, or made when autopricing went on), else the agreement.
+      bands: own.length ? own : agreement,
+      saved,
+      agreement,
+      price_ending: priceEndingOf(fields),
+      plans: AUTOPRICING_PLANS,
+      updated_at: row?.updated_at || null
+    });
+  } catch (err) {
+    console.error("Failed to read pricing:", err);
+    res.status(500).json({ error: "Could not read your pricing", details: err.message });
+  }
+});
+
+app.post("/api/pricing/margins", express.json({ limit: "10kb" }), async (req, res) => {
+  try {
+    const merchantId = await shelfMerchantId(req, res);
+
+    if (!merchantId) return;
+
+    const fields = await merchantFieldsFor(merchantId);
+
+    if (!autopricingAccess(fields).connected) {
+      return res.status(403).json({ error: "Connect your Shopify to Lojiq first." });
+    }
+
+    const bands = cleanBands(req.body?.bands);
+
+    if (!bands.length || bands.length > 40) return res.status(400).json({ error: "Give between 1 and 40 margin bands." });
+    if (bands[0].from !== 0) return res.status(400).json({ error: "The first band has to start at €0." });
+    if (new Set(bands.map((b) => b.from)).size !== bands.length) return res.status(400).json({ error: "Two bands start at the same amount." });
+    if (bands.some((b) => b.margin > 1000)) return res.status(400).json({ error: "A margin above €1.000 is not accepted." });
+
+    const now = new Date().toISOString();
+
+    try {
+      await supabaseCall("autoprice_settings?on_conflict=merchant_record_id", {
+        method: "POST",
+        headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+        body: JSON.stringify({ merchant_record_id: merchantId, margin_bands: bands, lojiq_stock: true, updated_at: now })
+      });
+    } catch (err) {
+      // sql/store_margins_lojiq_stock.sql not run yet.
+      if (/lojiq_stock/.test(err.message)) {
+        return res.status(503).json({ error: "Saving margins is not available yet. Try again later." });
+      }
+      throw err;
+    }
+
+    res.json({ ok: true, bands, saved: true });
+  } catch (err) {
+    console.error("Failed to save margins:", err);
+    res.status(500).json({ error: "Could not save your margins", details: err.message });
+  }
+});
+
+/*
+ * The store's price ending (Merchants "Price Ending"). Every price Lojiq sets
+ * in this shop follows it, Lojiq Stock and autopricing alike.
+ */
+app.post("/api/pricing/price-ending", express.json({ limit: "1kb" }), async (req, res) => {
+  try {
+    const merchantId = await shelfMerchantId(req, res);
+
+    if (!merchantId) return;
+
+    if (!autopricingAccess(await merchantFieldsFor(merchantId)).connected) {
+      return res.status(403).json({ error: "Connect your Shopify to Lojiq first." });
+    }
+
+    const ending = Math.round(Number(req.body?.ending) * 100) / 100;
+
+    if (!Number.isFinite(ending) || priceEndingOf({ "Price Ending": ending }) !== ending) {
+      return res.status(400).json({ error: "Choose cents below €1 (like 0.50) or a last digit from 1 to 9." });
+    }
+
+    await airtable(AIRTABLE_MERCHANTS_TABLE).update(merchantId, { "Price Ending": ending || null });
+
+    res.json({ ok: true, price_ending: ending });
+  } catch (err) {
+    console.error("Failed to save the price ending:", err);
+    res.status(500).json({ error: "Could not save your price ending", details: err.message });
   }
 });
 
@@ -3114,6 +3354,9 @@ app.post("/api/autopricing/live", express.json({ limit: "50kb" }), async (req, r
     if (!skus.length || skus.length > 500) return res.status(400).json({ error: "Choose between 1 and 500 products." });
 
     if (live) {
+      const refused = await refuseAutopricing(merchantId, skus);
+      if (refused) return res.status(refused.status).json({ error: refused.error });
+
       // Only products from this store's own catalogue (its own spelling, a few lower case).
       const list = [...new Set(skus.flatMap((s) => [s, s.toLowerCase()]))].map((s) => `"${s.replace(/"/g, "")}"`).join(",");
       const known = await supabaseCall(

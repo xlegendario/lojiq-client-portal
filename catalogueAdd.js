@@ -19,7 +19,7 @@
  * top of that copy for each request.
  */
 import { modelFor } from "./vendor/models.js";
-import { minimumSellingPrice } from "./vendor/storePricing.js";
+import { sellingPriceFor } from "./vendor/storePricing.js";
 import { storeCost } from "./vendor/storeCost.js";
 
 const STOCK_TTL_MS = 10 * 60 * 1000;
@@ -106,7 +106,7 @@ export function sizePrices(size, merchantFields) {
 
   const cost = storeCost({ ask: pair.ask, vatType: pair.vat, merchantFields });
   const answer = cost
-    ? { lojiq: cost.gross, selling: minimumSellingPrice({ buyingPrice: cost.net, vatType: pair.vat, merchantFields }) }
+    ? { lojiq: cost.gross, selling: sellingPriceFor({ buyingPrice: cost.net, vatType: pair.vat, merchantFields }) }
     : { lojiq: null, selling: null };
 
   memo.set(key, answer);
