@@ -2874,8 +2874,8 @@ const FREE_AUTOPRICING = 10;
  */
 const AUTOPRICING_PLANS = [
   { name: "Weekly", times: 1, price: 99 },
-  { name: "Advanced", times: 3, price: 249, featured: true },
-  { name: "Pro", times: 5, price: 349 }
+  { name: "Advanced", times: 3, price: 249, badge: "Most Popular" },
+  { name: "Pro", times: 5, price: 349, badge: "Best Price", featured: true }
 ];
 
 function autopricingAccess(fields = {}) {

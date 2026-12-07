@@ -167,6 +167,7 @@
     border: 1px solid var(--border); background: rgba(18, 18, 21, 0.85); border-radius: 14px; padding: 18px 16px 16px; }
   .plan.featured { border-color: var(--primary); background: linear-gradient(180deg, rgba(47, 128, 237, 0.16), rgba(18, 18, 21, 0.9) 70%); box-shadow: 0 10px 36px rgba(47, 128, 237, 0.18); }
   .plan .badge { position: absolute; top: -10px; left: 50%; transform: translateX(-50%); background: var(--primary); color: #fff; font-size: 10.5px; font-weight: 700; letter-spacing: 0.02em; padding: 2px 10px; border-radius: 99px; white-space: nowrap; }
+  .plan:not(.featured) .badge { background: #1B2A40; color: #CFE3FF; border: 1px solid rgba(47, 128, 237, 0.45); }
   .plan .name { font-size: 13px; font-weight: 600; color: var(--muted); letter-spacing: 0.01em; }
   .plan .price { display: flex; align-items: baseline; justify-content: center; gap: 4px; margin-top: 2px; }
   .plan .price strong { font-size: 34px; letter-spacing: -0.03em; line-height: 1.1; }
@@ -2259,7 +2260,7 @@
     $("pr-plans").innerHTML = plans.map((p) => {
       const times = Number(p.times) || 1;
       return `<div class="plan${p.featured ? " featured" : ""}">
-          ${p.featured ? `<span class="badge">Recommended</span>` : ""}
+          ${p.badge ? `<span class="badge">${esc(p.badge)}</span>` : ""}
           <div class="name">${esc(p.name || "")}</div>
           <div class="price"><strong>€${esc(p.price)}</strong><span>/ month</span></div>
           <div class="freq">${times} ${times === 1 ? "update" : "updates"} per week</div>
