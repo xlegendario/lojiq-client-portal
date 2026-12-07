@@ -336,7 +336,7 @@
     <div class="tabs" role="tablist">
       <button class="tab" role="tab" data-tab="add" aria-selected="true">Add products</button>
       <button class="tab" role="tab" data-tab="mine" aria-selected="false">My products <span class="n" id="n-mine"></span></button>
-      <button class="tab" role="tab" data-tab="pricing" aria-selected="false" id="tab-btn-pricing" hidden>Pricing</button>
+      <button class="tab" role="tab" data-tab="pricing" aria-selected="false" id="tab-btn-pricing">Pricing</button>
       <button class="tab" role="tab" data-tab="suggested" aria-selected="false" id="tab-btn-suggested" hidden>Suggested <span class="n" id="n-suggested"></span></button>
       <button class="tab" role="tab" data-tab="autopricing" aria-selected="false" id="tab-btn-autopricing" hidden>Autopricing <span class="n" id="n-autopricing"></span></button>
     </div>
@@ -2434,9 +2434,13 @@
     select.disabled = false;
   });
 
-  // The Pricing tab for every store connected to Shopify.
+  /*
+    The Pricing tab for every store connected to Shopify. Shown from the
+    start - nearly every store here is - and taken away for one that is not,
+    so the tabs do not shift a moment after the page loads.
+  */
   api("/api/pricing").then((info) => {
-    if (info.connected) $("tab-btn-pricing").hidden = false;
+    if (!info.connected) $("tab-btn-pricing").hidden = true;
   }).catch(() => {});
 </script>
   <script src="/shift-select.js"></script>
