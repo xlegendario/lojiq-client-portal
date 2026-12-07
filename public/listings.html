@@ -155,28 +155,36 @@
   .pr-card { border: 1px solid var(--border); background: var(--panel); border-radius: 14px; padding: 20px; }
   .pr-card h2 { margin: 0 0 4px; font-size: 16px; }
   .pr-card .sub { margin: 0 0 14px; color: var(--muted); font-size: 13px; }
-  .pr-upsell { position: relative; overflow: hidden; border: 1px solid #1E3A5F; border-radius: 18px; padding: 28px 24px 24px; margin-bottom: 20px;
-    background: radial-gradient(120% 90% at 50% -20%, rgba(47, 128, 237, 0.28), transparent 60%), linear-gradient(180deg, #0E1622, #0B0F16); }
-  .pr-upsell .pr-head { text-align: center; max-width: 620px; margin: 0 auto 22px; }
-  .pr-upsell .eyebrow { display: inline-block; font-size: 11.5px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--primary-soft);
+  .pr-upsell { position: relative; overflow: hidden; border: 1px solid #1E3A5F; border-radius: 18px; padding: 26px 24px 22px; margin-bottom: 20px;
+    background: radial-gradient(120% 90% at 50% -20%, rgba(47, 128, 237, 0.24), transparent 60%), linear-gradient(180deg, #0E1622, #0B0F16); }
+  .pr-upsell .pr-head { text-align: center; max-width: 560px; margin: 0 auto 22px; }
+  .pr-upsell .eyebrow { display: inline-block; font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--primary-soft);
     background: rgba(47, 128, 237, 0.12); border: 1px solid rgba(47, 128, 237, 0.35); border-radius: 99px; padding: 3px 10px; }
-  .pr-upsell h2 { margin: 12px 0 6px; font-size: 24px; letter-spacing: -0.02em; }
-  .pr-upsell .pr-head p { margin: 0; color: #AEB9C9; font-size: 14px; }
-  .pr-plans { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; max-width: 900px; margin: 0 auto; }
-  .plan { position: relative; display: flex; flex-direction: column; gap: 14px; border: 1px solid var(--border); background: rgba(18, 18, 21, 0.85); border-radius: 14px; padding: 20px; }
-  .plan.featured { border-color: var(--primary); background: linear-gradient(180deg, rgba(47, 128, 237, 0.14), rgba(18, 18, 21, 0.9) 55%); box-shadow: 0 10px 40px rgba(47, 128, 237, 0.18); }
-  .plan .badge { position: absolute; top: -11px; left: 50%; transform: translateX(-50%); background: var(--primary); color: #fff; font-size: 11px; font-weight: 700; padding: 3px 10px; border-radius: 99px; white-space: nowrap; }
-  .plan .name { font-size: 13px; font-weight: 600; color: var(--muted); }
-  .plan .freq { font-size: 17px; font-weight: 700; }
-  .plan .price { display: flex; align-items: baseline; gap: 4px; }
-  .plan .price strong { font-size: 34px; letter-spacing: -0.03em; line-height: 1; }
+  .pr-upsell h2 { margin: 10px 0 6px; font-size: 24px; letter-spacing: -0.02em; }
+  .pr-upsell .pr-head p { margin: 0; color: #AEB9C9; font-size: 13.5px; }
+  .pr-plans { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; max-width: 760px; margin: 0 auto; }
+  .plan { position: relative; display: flex; flex-direction: column; align-items: center; text-align: center; gap: 4px;
+    border: 1px solid var(--border); background: rgba(18, 18, 21, 0.85); border-radius: 14px; padding: 18px 16px 16px; }
+  .plan.featured { border-color: var(--primary); background: linear-gradient(180deg, rgba(47, 128, 237, 0.16), rgba(18, 18, 21, 0.9) 70%); box-shadow: 0 10px 36px rgba(47, 128, 237, 0.18); }
+  .plan .badge { position: absolute; top: -10px; left: 50%; transform: translateX(-50%); background: var(--primary); color: #fff; font-size: 10.5px; font-weight: 700; letter-spacing: 0.02em; padding: 2px 10px; border-radius: 99px; white-space: nowrap; }
+  .plan .name { font-size: 13px; font-weight: 600; color: var(--muted); letter-spacing: 0.01em; }
+  .plan .price { display: flex; align-items: baseline; justify-content: center; gap: 4px; margin-top: 2px; }
+  .plan .price strong { font-size: 34px; letter-spacing: -0.03em; line-height: 1.1; }
   .plan .price span { color: var(--muted); font-size: 13px; }
-  .plan ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; font-size: 13px; color: #C9CDD6; flex: 1; }
-  .plan li { display: flex; gap: 8px; align-items: flex-start; }
-  .plan li::before { content: ""; flex: none; width: 16px; height: 16px; margin-top: 1px; border-radius: 50%;
-    background: rgba(34, 197, 94, 0.15) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4.5 8.2l2.2 2.2 4.8-4.8' fill='none' stroke='%2322C55E' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 16px no-repeat; }
-  .plan .btn { justify-content: center; width: 100%; padding: 10px 14px; font-weight: 600; }
-  .pr-upsell .foot { text-align: center; color: var(--muted); font-size: 12.5px; margin: 16px 0 0; }
+  .plan .freq { font-size: 13px; color: #C9CDD6; }
+  .plan.featured .freq { color: var(--primary-soft); }
+  .plan .btn { display: flex; align-items: center; justify-content: center; width: 100%; height: 38px; padding: 0 14px; margin-top: 12px; line-height: 1; }
+  .pr-included { max-width: 760px; margin: 22px auto 0; }
+  .pr-included h3 { margin: 0 0 10px; text-align: center; font-size: 12px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+  .pr-included ul { list-style: none; margin: 0 auto; padding: 0; display: grid; grid-template-columns: repeat(2, max-content); justify-content: center; gap: 8px 36px; font-size: 13px; color: #C9CDD6; }
+  .pr-included li { display: flex; gap: 8px; align-items: center; }
+  .pr-included li::before { content: ""; flex: none; width: 16px; height: 16px; border-radius: 50%;
+    background: rgba(34, 197, 94, 0.14) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4.5 8.2l2.2 2.2 4.8-4.8' fill='none' stroke='%2322C55E' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 16px no-repeat; }
+  .pr-upsell .foot { text-align: center; color: var(--muted); font-size: 12.5px; margin: 18px 0 0; padding-top: 14px; border-top: 1px solid rgba(255, 255, 255, 0.06); }
+  @media (max-width: 720px) {
+    .pr-plans { grid-template-columns: 1fr; max-width: 360px; gap: 16px; }
+    .pr-included ul { grid-template-columns: 1fr; justify-content: start; width: max-content; max-width: 100%; }
+  }
   .pr-bands { width: 100%; border-collapse: collapse; font-size: 13px; }
   .pr-bands th { text-align: left; color: var(--muted); font-size: 12px; font-weight: 600; padding: 0 0 6px; border-bottom: 1px solid var(--border); }
   .pr-bands th.num, .pr-bands td.num { text-align: right; }
@@ -462,11 +470,20 @@
       <div class="pr-upsell" id="pr-upsell" hidden>
         <div class="pr-head">
           <span class="eyebrow">Autopricing</span>
-          <h2>Price your whole catalogue against the market</h2>
-          <p>Every product in your shop, every size, priced from the market plus your own margins. No limit of 10: you choose how often we update.</p>
+          <h2>Stay competitive. Automatically.</h2>
+          <p>Keep your entire catalogue priced against the market, with your own margins. Simply choose how often your prices are updated.</p>
         </div>
         <div class="pr-plans" id="pr-plans"></div>
-        <p class="foot" id="pr-plans-foot">To start a plan, message us in your Lojiq Discord channel.</p>
+        <div class="pr-included">
+          <h3>Included in every plan</h3>
+          <ul>
+            <li>Full catalogue coverage</li>
+            <li>Market-based pricing for every size</li>
+            <li>Custom margins &amp; price endings</li>
+            <li>Manual price overrides respected</li>
+          </ul>
+        </div>
+        <p class="foot" id="pr-plans-foot">To activate your plan, contact us in your Lojiq Discord channel.</p>
       </div>
 
       <div class="pr-grid">
@@ -2241,22 +2258,16 @@
     $("pr-plans").hidden = !plans.length;
     $("pr-plans").innerHTML = plans.map((p) => {
       const times = Number(p.times) || 1;
-      const freq = times === 1 ? "Once a week" : `${times}x a week`;
       return `<div class="plan${p.featured ? " featured" : ""}">
           ${p.featured ? `<span class="badge">Recommended</span>` : ""}
-          <div><div class="name">${esc(freq === "Once a week" ? "Weekly" : times + "x per week")}</div><div class="freq">Prices updated ${esc(freq.toLowerCase())}</div></div>
+          <div class="name">${esc(p.name || "")}</div>
           <div class="price"><strong>€${esc(p.price)}</strong><span>/ month</span></div>
-          <ul>
-            <li>Every product in your shop</li>
-            <li>Every size priced from the market</li>
-            <li>Your own margins and price ending</li>
-            <li>Sizes with your own price keep it</li>
-          </ul>
-          <button class="btn${p.featured ? " primary" : ""}" type="button" data-plan="${esc(times)}">Choose ${esc(times === 1 ? "weekly" : times + "x per week")}</button>
+          <div class="freq">${times} ${times === 1 ? "update" : "updates"} per week</div>
+          <button class="btn${p.featured ? " primary" : ""}" type="button" data-plan="${esc(times)}" data-name="${esc(p.name || "")}">Choose plan</button>
         </div>`;
     }).join("");
     $("pr-plans-foot").textContent = plans.length
-      ? "To start a plan, message us in your Lojiq Discord channel."
+      ? "To activate your plan, contact us in your Lojiq Discord channel."
       : "Ask us about the plans in your Lojiq Discord channel.";
 
     $("pr-margin-use").textContent = info.price_sync
@@ -2345,8 +2356,7 @@
   $("pr-plans").addEventListener("click", (event) => {
     const button = event.target.closest("[data-plan]");
     if (!button) return;
-    const times = Number(button.dataset.plan);
-    say(`Message us in your Lojiq Discord channel and we switch on autopricing ${times === 1 ? "weekly" : times + "x per week"} for your whole catalogue.`);
+    say(`To activate ${button.dataset.name || "this plan"}, contact us in your Lojiq Discord channel.`);
   });
 
   $("pr-add-band").addEventListener("click", () => {
