@@ -193,7 +193,8 @@
   .pr-bands tr.warnrow td { border-bottom: 1px solid #1F1F24; padding: 0 0 8px; color: #FCA5A5; font-size: 12px; }
   .pr-bands tr.haswarn td { border-bottom: 0; }
   .pr-bands .input { width: 86px; text-align: right; padding: 5px 8px; }
-  .pr-bands .to { color: var(--muted); }
+  .pr-bands .to { color: var(--muted); margin: 0 6px; }
+  .pr-bands .from { display: inline-block; min-width: 72px; font-variant-numeric: tabular-nums; }
   .pr-bands .x { background: none; border: 0; color: var(--muted); cursor: pointer; font-size: 16px; padding: 0 4px; }
   .pr-bands .x:hover { color: var(--red); }
   .pr-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 14px; font-size: 13px; }
@@ -2276,11 +2277,15 @@
       : "What you add on top of the Lojiq price. Used to price new products once, and for products on autopricing.";
 
     const rows = pr.bands.map((b, i) => {
+      /*
+        A band starts where the one above it ends, so only its end is typed:
+        changing it moves the start of the next band with it.
+      */
       const next = pr.bands[i + 1];
-      const range = next ? `<span class="to">up to ${esc(euro(Number(next.from)))}</span>` : `<span class="to">and up</span>`;
-      const from = i === 0
-        ? `<span>${esc(euro(0))}</span>`
-        : `<input class="input" type="number" min="1" step="1" inputmode="decimal" data-band="${i}" data-field="from" value="${esc(b.from)}" aria-label="Band from">`;
+      const from = `<span class="from" data-from="${i}">${esc(euro(Number(b.from) || 0))}</span>`;
+      const range = next
+        ? `<span class="to">to</span>€ <input class="input" type="number" min="1" step="1" inputmode="decimal" data-band="${i}" data-field="upto" value="${esc(next.from)}" data-old="${esc(next.from)}" aria-label="Band up to">`
+        : `<span class="to">and up</span>`;
       const agreed = agreedAt(Number(b.from) || 0);
       const low = agreed !== null && Number(b.margin) < agreed;
       return `<tr class="${low ? "haswarn" : ""}">
@@ -2333,7 +2338,14 @@
   $("pr-bands").addEventListener("input", (event) => {
     const input = event.target.closest("input[data-band]");
     if (!input) return;
-    pr.bands[Number(input.dataset.band)][input.dataset.field] = input.value;
+    const i = Number(input.dataset.band);
+    if (input.dataset.field === "upto") {
+      pr.bands[i + 1].from = input.value;
+      const start = document.querySelector(`#pr-bands [data-from="${i + 1}"]`);
+      if (start && Number(input.value) > 0) start.textContent = euro(Number(input.value));
+    } else {
+      pr.bands[i][input.dataset.field] = input.value;
+    }
     // Only the buttons and the text below; redrawing the table would take the cursor away.
     const changed = prKey() !== pr.saved;
     $("pr-save").disabled = !changed;
@@ -2341,9 +2353,19 @@
     $("pr-state").textContent = changed ? "Not saved yet." : "";
   });
 
-  // On leaving a field: sort the bands and show the warnings again.
-  $("pr-bands").addEventListener("change", () => {
-    pr.bands.sort((a, b) => Number(a.from) - Number(b.from));
+  // On leaving a field: an end has to lie between its own start and the next end.
+  $("pr-bands").addEventListener("change", (event) => {
+    const input = event.target.closest('input[data-field="upto"]');
+    if (input) {
+      const i = Number(input.dataset.band);
+      const value = Number(input.value);
+      const low = Number(pr.bands[i].from) || 0;
+      const high = pr.bands[i + 2] ? Number(pr.bands[i + 2].from) : Infinity;
+      if (!(value > low && value < high)) {
+        pr.bands[i + 1].from = Number(input.dataset.old);
+        say(`Choose an amount above ${euro(low)}${Number.isFinite(high) ? " and below " + euro(high) : ""}.`);
+      }
+    }
     drawPricing();
   });
 
