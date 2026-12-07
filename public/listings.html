@@ -375,6 +375,7 @@
         <div class="segbox" id="add-view" role="group" aria-label="What to show">
           <button class="seg" type="button" data-view="stock" aria-pressed="true">Lojiq Stock</button>
           <button class="seg" type="button" data-view="trending" aria-pressed="false">Trending</button>
+          <button class="seg" type="button" data-view="market" aria-pressed="false">All products</button>
         </div>
         <input class="input search" id="search-add" type="search" placeholder="Search SKU, product or model" autocomplete="off">
         <button class="btn" type="button" id="add-filters-btn" aria-expanded="false">Filters</button>
@@ -410,6 +411,10 @@
         <label class="check stockonly"><input type="checkbox" id="add-new"> New at Lojiq (14 days)</label>
       </div>
       <div class="tags" id="add-tags"></div>
+      <p class="trendnote" id="add-marketnote" hidden>
+        <strong>Any product, by style code or name.</strong>
+        Not in Lojiq Stock? It still gets a page in your shop with a price on every size from the market, and we source the pair when it sells.
+      </p>
       <p class="trendnote" id="add-trendnote" hidden>
         <strong>What sells best across all Lojiq shops right now.</strong>
         Products with Lojiq Stock ship from our stock. Products without stock still get a price on every size, and we source the pair when it sells.
@@ -1251,6 +1256,7 @@
         : canMake(item) ? "Queued — in your shop within a few minutes"
         : "Queued — in your shop within a few minutes, without our stock until we hold a pair that ships in 48h") + "</span>");
     }
+    else if (item.unknown) sub.push('<span class="flag">We source it · named from the market when added</span>');
     else if (item.estimate) sub.push('<span class="flag">We source it</span>');
     else if (item.is_new) sub.push('<span class="flag">New at Lojiq</span>');
 
@@ -1306,7 +1312,9 @@
 
     $("rows-add").innerHTML = items.length
       ? html + (add.listed > items.length ? '<div class="more" style="padding:12px 0"><button class="btn" type="button" data-more>Show more</button></div>' : "")
-      : '<p class="empty">' + (add.tags.length || $("search-add").value.trim() ? "Nothing matches these filters." : add.view === "trending" ? "No trend list for your shop yet." : "You already carry everything we hold.") + "</p>";
+      : '<p class="empty">' + (add.view === "market"
+          ? (add.needsSearch ? "Type a style code or a product name (3 characters or more)." : "Nothing found. Try the style code, like DD1391-100.")
+          : add.tags.length || $("search-add").value.trim() ? "Nothing matches these filters." : add.view === "trending" ? "No trend list for your shop yet." : "You already carry everything we hold.") + "</p>";
 
     $("add-count").textContent = total ? "· " + total.toLocaleString("nl-NL") : "";
     const pickable = items.filter((i) => !queued(i));
@@ -1333,6 +1341,7 @@
       if (ticket !== add.loading) return;
 
       add.slowPages = Boolean(answer.slow_pages);
+      add.needsSearch = Boolean(answer.needs_search);
       add.total = Number(answer.total) || 0;
       add.listed = Number(answer.listed ?? answer.total) || 0;
       add.items = more ? add.items.concat(answer.items || []) : (answer.items || []);
@@ -1404,6 +1413,9 @@
     for (const el of document.querySelectorAll("#tab-add .stockonly")) el.hidden = add.view !== "stock";
     $("add-sort").hidden = add.view !== "stock";
     $("add-trendnote").hidden = add.view !== "trending";
+    $("add-marketnote").hidden = add.view !== "market";
+    $("add-filters-btn").hidden = add.view === "market";
+    if (add.view === "market") { $("add-filters").hidden = true; $("search-add").focus(); }
     $("add-brand").value = "";
     $("add-model").value = "";
     add.sel.clear();

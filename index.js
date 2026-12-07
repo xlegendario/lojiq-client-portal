@@ -2374,6 +2374,120 @@ async function pricingFieldsFor(merchantId) {
   return margins.length ? { ...fields, [STORE_MARGINS]: margins } : fields;
 }
 
+/*
+ * Add products > All products: any product, by style code or name, also one
+ * we hold nothing of and that is not trending (Dario, 07-12-2026), so a store
+ * can do everything from the catalogue. Added, it gets a "We source it" page
+ * like a trending product without stock (consignmentRun names it from the
+ * trend list or StockX, prices it from the market).
+ *
+ * Names come from every Lojiq shop's catalogue and the trend lists; a style
+ * code nobody carries yet is offered as itself. The "from" prices are an
+ * estimate from the market prices we keep, never from Dewu.
+ */
+const MARKET_SEARCH_MIN = 3;
+
+async function marketSearch(merchantId, q) {
+  const id = encodeURIComponent(merchantId);
+  const search = asText(q.search).trim();
+  const words = search.replace(/[^\p{L}\p{N} \-\/]/gu, " ").split(/\s+/).filter(Boolean).slice(0, 5);
+
+  if (search.length < MARKET_SEARCH_MIN || !words.length) {
+    return { ok: true, view: "market", needs_search: true, total: 0, listed: 0, brands: [], models: [], items: [] };
+  }
+
+  const like = (w) => `*${encodeURIComponent(w)}*`;
+  const code = catalogueSku(search.replace(/\s+/g, "-"));
+  const nameFilter = words.map((w) => `name.ilike.${like(w)}`).join(",");
+  const filter = `or=(sku.ilike.${like(code)},and(${nameFilter}))`;
+
+  const [stock, fields, carried, choices, network, trends] = await Promise.all([
+    catalogueStock(),
+    pricingFieldsFor(merchantId),
+    readAllRows(`store_catalogue_products?select=sku&merchant_record_id=eq.${id}&order=sku.asc`),
+    readAllRows(`store_catalogue_choices?select=sku,choice,status&merchant_record_id=eq.${id}&order=sku.asc`),
+    supabaseCall(`store_catalogue_products?select=sku,name,brand,picture_url&${filter}&order=sku.asc&limit=600`).catch(() => []),
+    supabaseCall(`store_trend_suggestions?select=sku,name,brand,model,picture_url&${filter}&order=sku.asc&limit=200`).catch(() => [])
+  ]);
+
+  const have = new Set(carried.map((row) => normSku(row.sku)));
+  const choiceOf = new Map(choices.map((row) => [normSku(row.sku), row]));
+  const bySku = new Map(stock.map((p) => [p.sku, p]));
+  const found = new Map();
+
+  // Our own stock first: it has real prices and sizes.
+  const lower = words.map((w) => w.toLowerCase());
+  for (const p of stock) {
+    const text = (p.sku + " " + p.name + " " + p.model + " " + p.brand).toLowerCase();
+    if (p.sku.includes(code) || lower.every((w) => text.includes(w))) found.set(p.sku, summarise(p, fields));
+  }
+
+  for (const row of [...(trends || []), ...(network || [])]) {
+    const sku = normSku(row.sku);
+    if (!sku || found.has(sku)) continue;
+    // Only a name that is more than the code itself names it.
+    const name = asText(row.name).trim();
+    found.set(sku, {
+      sku,
+      name: name || sku,
+      brand: asText(row.brand),
+      model: asText(row.model) || modelFor(name) || "",
+      category: categoryOf(name, []),
+      picture: asText(row.picture_url),
+      sizes_48h: 0, sizes_slow: 0, pairs: 0,
+      lojiq_from: null, selling_from: null,
+      estimate: true, is_new: false, first_seen: null
+    });
+  }
+
+  // A style code nobody carries yet: offered as itself.
+  const looksLikeCode = /\d/.test(code) && code.length >= 5 && !/\s/.test(search.trim());
+  if (looksLikeCode && !found.has(code)) {
+    found.set(code, {
+      sku: code, name: code, brand: "", model: "", category: "shoes", picture: "",
+      sizes_48h: 0, sizes_slow: 0, pairs: 0, lojiq_from: null, selling_from: null,
+      estimate: true, unknown: true, is_new: false, first_seen: null
+    });
+  }
+
+  const items = [...found.values()]
+    .filter((item) => !have.has(item.sku))
+    // Exact code first, then what we hold, then by name.
+    .sort((a, b) => (b.sku === code) - (a.sku === code) || (b.pairs > 0) - (a.pairs > 0) || a.name.localeCompare(b.name));
+
+  const limit = Math.min(Math.max(Number(q.limit) || 60, 1), 100);
+  const offset = Math.max(Number(q.offset) || 0, 0);
+  const page = items.slice(offset, offset + limit);
+
+  // An estimate for the ones we hold nothing of: the cheapest market cost we keep (no Dewu).
+  const open = page.filter((item) => item.estimate).map((item) => item.sku);
+  if (open.length) {
+    const list = open.map((s) => `"${s.replace(/"/g, "")}"`).join(",");
+    const rows = await readAllRows(
+      `market_prices?select=sku,source,cost&sku=in.(${encodeURIComponent(list)})&source=in.(stockx_pro,stockx_api,goat)&cost=gt.0&order=sku.asc,size.asc,source.asc`
+    ).catch(() => []);
+    const cheapest = new Map();
+    for (const r of rows) {
+      const sku = normSku(r.sku);
+      const cost = Number(r.cost) * (String(r.source).startsWith("stockx") ? 1.21 : 1);
+      if (!cheapest.has(sku) || cost < cheapest.get(sku)) cheapest.set(sku, Math.round(cost * 100) / 100);
+    }
+    for (const item of page) {
+      const cost = cheapest.get(item.sku);
+      if (!item.estimate || !cost) continue;
+      item.lojiq_from = cost;
+      item.selling_from = sellingPriceFor({ buyingPrice: cost, vatType: "MARGIN", merchantFields: fields });
+    }
+  }
+
+  const decorated = page.map((item) => {
+    const choice = choiceOf.get(item.sku);
+    return { ...item, rank: null, score: 0, choice: choice?.choice || null, choice_status: choice?.status || null, in_stock: bySku.has(item.sku) };
+  });
+
+  return { ok: true, view: "market", total: items.length, listed: items.length, brands: [], models: [], items: decorated };
+}
+
 app.get("/api/catalogue/add", async (req, res) => {
   try {
     const merchantId = await shelfMerchantId(req, res);
@@ -2382,6 +2496,9 @@ app.get("/api/catalogue/add", async (req, res) => {
 
     const id = encodeURIComponent(merchantId);
     const trending = asText(req.query.view) === "trending";
+    const market = asText(req.query.view) === "market";
+
+    if (market) return res.json(await marketSearch(merchantId, req.query));
 
     const [stock, scores, fields, carried, choices, trends] = await Promise.all([
       catalogueStock(),
