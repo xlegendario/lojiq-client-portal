@@ -3025,11 +3025,22 @@ app.post("/api/pricing/margins", express.json({ limit: "10kb" }), async (req, re
 
     const now = new Date().toISOString();
 
+    /*
+      Margins equal to the agreement are not the store's own: its Lojiq Stock
+      stays on the Firm Range rule. The two are not the same in practice -
+      that rule settles on the lowest price its own check accepts, which
+      rounds its allowance up to €2,50 steps, so it comes out €1-3 under the
+      bands on most pairs (UNION, 07-12-2026: 91% of 59.113 pairs). Saving
+      the starting bands unchanged, or going back to them, changes nothing.
+    */
+    const agreement = agreementBands(fields);
+    const own = JSON.stringify(bands) !== JSON.stringify(agreement);
+
     try {
       await supabaseCall("autoprice_settings?on_conflict=merchant_record_id", {
         method: "POST",
         headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
-        body: JSON.stringify({ merchant_record_id: merchantId, margin_bands: bands, lojiq_stock: true, updated_at: now })
+        body: JSON.stringify({ merchant_record_id: merchantId, margin_bands: bands, lojiq_stock: own, updated_at: now })
       });
     } catch (err) {
       // sql/store_margins_lojiq_stock.sql not run yet.
@@ -3039,7 +3050,7 @@ app.post("/api/pricing/margins", express.json({ limit: "10kb" }), async (req, re
       throw err;
     }
 
-    res.json({ ok: true, bands, saved: true });
+    res.json({ ok: true, bands, saved: own });
   } catch (err) {
     console.error("Failed to save margins:", err);
     res.status(500).json({ error: "Could not save your margins", details: err.message });
