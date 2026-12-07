@@ -1658,6 +1658,8 @@
     if (!tab) return;
 
     state.tab = tab.dataset.tab;
+    // In the address, so a reload opens the same tab.
+    history.replaceState(null, "", state.tab === "add" ? location.pathname + location.search : "#" + state.tab);
 
     for (const button of document.querySelectorAll(".tab")) {
       button.setAttribute("aria-selected", String(button === tab));
@@ -1678,6 +1680,17 @@
     if (state.tab === "autopricing" && !ap.loaded) { ap.loaded = true; loadAp(); }
     if (state.tab === "pricing") loadPricing();
   });
+
+  /*
+    The tab in the address (#mine, #pricing, ...) opens on load. A tab that
+    shows up later (Autopricing, after its answer) calls this again.
+  */
+  function restoreTab() {
+    const wanted = location.hash.slice(1);
+    if (!wanted || wanted === state.tab) return;
+    const button = document.querySelector(`.tabs .tab[data-tab="${CSS.escape(wanted)}"]`);
+    if (button && !button.hidden) button.click();
+  }
 
   $("rows-mine").addEventListener("click", (event) => {
     if (event.target.closest('[data-more="mine"]')) return loadMine(true);
@@ -2182,6 +2195,7 @@
     // Just switched on: the first run still has to make the margins and prices.
     if (answer.preparing) {
       $("tab-btn-autopricing").hidden = false;
+      restoreTab();
       ap.loaded = true;
       $("ap-status").className = "ap-status test";
       $("ap-status").textContent = answer.message;
@@ -2196,6 +2210,7 @@
     // Margins and price ending live in the Pricing tab now; this tab is the preview and going live.
     $("ap-margins").style.display = "none";
     $("tab-btn-autopricing").hidden = false;
+      restoreTab();
   }).catch(() => {});
 
   // An ending set in Merchants that is not in the list still shows as itself.
@@ -2442,6 +2457,8 @@
   api("/api/pricing").then((info) => {
     if (!info.connected) $("tab-btn-pricing").hidden = true;
   }).catch(() => {});
+
+  restoreTab();
 </script>
   <script src="/shift-select.js"></script>
 </body>
