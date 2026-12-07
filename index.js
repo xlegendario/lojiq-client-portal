@@ -2868,11 +2868,15 @@ app.post("/api/catalogue/choose", express.json({ limit: "10kb" }), async (req, r
 const FREE_AUTOPRICING = 10;
 
 /*
- * The plans offered to a store without the subscription. Empty until the
- * prices are set: the tab then shows the offer without prices.
- *   { name: "Up to 250 products", price: "€29 / month" }
+ * The plans offered to a store without the subscription: the whole catalogue,
+ * priced by how often we update it (Dario, 07-12-2026). Empty shows the offer
+ * without prices.
  */
-const AUTOPRICING_PLANS = [];
+const AUTOPRICING_PLANS = [
+  { name: "Updated 1x per week", price: "€99 / month" },
+  { name: "Updated 3x per week", price: "€249 / month" },
+  { name: "Updated 5x per week", price: "€349 / month" }
+];
 
 function autopricingAccess(fields = {}) {
   const connected = Boolean(asText(fields["Shopify Store URL"]).trim() && asText(fields["Shopify Token"]).trim());

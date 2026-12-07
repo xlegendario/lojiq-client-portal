@@ -446,7 +446,7 @@
       <div class="pr-upsell" id="pr-upsell" hidden>
         <div class="what">
           <strong>Autopricing for your whole catalogue</strong>
-          <p>Every product priced against the market (StockX, GOAT) plus your margins, on every size, every day. No limit of 10.</p>
+          <p>Every product in your shop priced against the market (StockX, GOAT) plus your margins, on every size. No limit of 10: you choose how often we update your prices.</p>
         </div>
         <div class="pr-plans" id="pr-plans"></div>
       </div>
@@ -481,7 +481,7 @@
 
         <div class="pr-card">
           <h2>Autopricing</h2>
-          <p class="sub">Market prices (StockX, GOAT) plus your margins, on every size, updated every day. Sizes with your own price keep it. Turn it on per product in My products.</p>
+          <p class="sub">Market prices (StockX, GOAT) plus your margins, on every size. Sizes with your own price keep it. Turn it on per product in My products.</p>
           <div id="pr-free"></div>
         </div>
       </div>
@@ -2221,7 +2221,8 @@
 
     $("pr-upsell").hidden = info.subscribed;
     $("pr-plans").innerHTML = (info.plans || []).length
-      ? info.plans.map((p) => `<div><span>${esc(p.name)}</span><strong>${esc(p.price)}</strong></div>`).join("")
+      ? info.plans.map((p) => `<div><span>${esc(p.name)}</span><strong>${esc(p.price)}</strong></div>`).join("") +
+        `<div><span style="color: #B9C6DA">To start, message us in your Lojiq Discord channel.</span></div>`
       : `<div><span>Ask us about the plans in your Lojiq Discord channel.</span></div>`;
 
     $("pr-margin-use").textContent = info.price_sync
