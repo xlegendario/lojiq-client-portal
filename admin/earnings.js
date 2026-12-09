@@ -74,9 +74,15 @@ export function unitChannel(unit = {}) {
   const ticket = text(unit["Ticket Number"]);
 
   // A cancelled or returned order is not a sale, whatever else is written on
-  // the pair. A pair sold again after its return has a live order beside it.
+  // the pair. A pair sold again after its return has a live order beside it -
+  // or a Member WTB or external deal, which never shows in the order status:
+  // CS-008077 came back from Woovin, went to MWTB-000601 and was dropped here
+  // because its only order still said Returned (09-12-2026).
   const statuses = [].concat(unit["Fulfillment Status (UOL)"] || []).map(text).filter(Boolean);
-  if (statuses.length && statuses.every((status) => UNSOLD.includes(status))) return "";
+  const resold = linked("External Sales Log") || linked("Member WTBs")
+    || (unit["Member WTB ID"] || []).length
+    || /^(EXTD|MWTB)-/.test(ticket) || text(unit["External Deal ID"]).startsWith("EXTD-");
+  if (!resold && statuses.length && statuses.every((status) => UNSOLD.includes(status))) return "";
 
   if (linked("External Sales Log")
     || text(unit["External Deal ID"]).startsWith("EXTD-")
@@ -126,6 +132,22 @@ export function unitEarning(unit = {}, { wtb = null, order = "" } = {}) {
 
   const wtbId = unitWtbId(unit);
 
+  /*
+    A marketplace's commission is worked out from the store on the pair's
+    order. A pair that came back from that order and was sold again through
+    a Member WTB or an external deal still carries it - CS-008077 showed
+    Woovin's 19.20 against MWTB-000601 - and Gross Profit (after TAX) has
+    already taken it off. Only a store order pays a marketplace.
+  */
+  const charged = money(unit["Marketplace Commission"]) ?? 0;
+  const stale = channel !== "Store orders" && charged ? charged : 0;
+  const afterTax = money(unit["Gross Profit (after TAX)"]);
+  // The order it came back from is not where it went: no Returned status and
+  // no Woovin as the shop on a pair that went to a member.
+  const statuses = [].concat(unit["Fulfillment Status (UOL)"] || []).map(text).filter(Boolean);
+  const oldOrder = channel !== "Store orders" && statuses.length > 0
+    && statuses.every((status) => UNSOLD.includes(status));
+
   return {
     channel,
     date: when,
@@ -147,20 +169,19 @@ export function unitEarning(unit = {}, { wtb = null, order = "" } = {}) {
     item: text(unit["Item ID"]),
     // What the order is doing, so a pair that has not gone out yet can be
     // told from one that has without leaving the screen.
-    status: text(first(unit["Fulfillment Status (UOL)"])),
+    status: oldOrder ? "" : text(first(unit["Fulfillment Status (UOL)"])),
     sku: text(unit.SKU),
     size: text(unit.Size),
     product: text(unit["Product Name"]),
     // Where it went out: a shop name for a marketplace, else how it was sold.
-    where: text(first(unit["Store Name"]))
-      || text(first(unit["UOL Order Source"]))
+    where: (oldOrder ? "" : text(first(unit["Store Name"])) || text(first(unit["UOL Order Source"])))
       || text(unit["Selling Method"]),
     vat_type: text(unit["VAT Type"]),
     purchase: money(unit["Purchase Price"]),
     selling: money(unit["Final Selling Price"] ?? unit["Selling Price"]),
-    commission: money(unit["Marketplace Commission"]) ?? 0,
+    commission: charged - stale,
     gross: money(unit["Gross Profit"]),
-    gross_after_tax: money(unit["Gross Profit (after TAX)"]),
+    gross_after_tax: afterTax === null || afterTax === undefined ? afterTax : afterTax + stale,
     pairs: 1
   };
 }
