@@ -647,7 +647,7 @@
         <span class="count" id="count-ap"></span>
       </div>
 
-      <p class="note" style="margin: 0 0 10px">
+      <p class="note" id="ap-first-note" style="margin: 0 0 10px">
         Going live for the first time? Open the products whose prices you want to keep and press "Keep my price"
         on those sizes, or leave whole products unticked. Then put the rest live in one go: sizes on Keep my price
         or a Custom Price are never changed.
@@ -658,7 +658,7 @@
         <button class="btn" type="button" id="ap-to-test" disabled>Back to test mode</button>
         <span class="hint" id="ap-selected">Tick products to put them live, or back in test mode.</span>
       </div>
-      <div class="bulkbar">
+      <div class="bulkbar" id="ap-all-bar">
         <button class="btn" type="button" id="ap-all-live">Put all products live</button>
         <button class="btn" type="button" id="ap-all-test">Put all back in test mode</button>
         <span class="hint">Follows your search: with a search open, only the products that match.</span>
@@ -2066,8 +2066,20 @@
     const box = $("ap-status");
 
     box.className = "ap-status " + (ap.live ? "live" : "test");
+
+    // Free plan: the whole catalogue as a preview, at most free_limit products live.
+    if (ap.plan && !ap.plan.subscribed) {
+      const left = Math.max(ap.plan.free_limit - ap.live, 0);
+
+      box.textContent =
+        "Preview: these are the prices autopricing would set for your whole catalogue. Nothing changes in your shop. " +
+        "You can put " + ap.plan.free_limit + " products live for free (" + left + " left). " +
+        "For your whole catalogue, see the plans in the Pricing tab.";
+      return;
+    }
+
     box.textContent = ap.live
-      ? ap.live + (ap.live === 1 ? " product is" : " products are") + " live: their prices are kept up to date in your shop several times a week. Everything else is in test mode and is not touched."
+      ? ap.live + (ap.live === 1 ? " product is" : " products are") + " live: their prices are kept up to date in your shop every six hours. Everything else is in test mode and is not touched."
       : "Test mode: nothing changes in your shop. Look through the prices, tick the products you want and press Go live.";
   }
 
@@ -2277,6 +2289,16 @@
   // The Autopricing tab only for a store that takes autopricing.
   api("/api/autopricing").then((answer) => {
     if (!answer.enabled) return;
+
+    ap.plan = { subscribed: answer.subscribed !== false, free_limit: Number(answer.free_limit) || 10 };
+
+    // Free plan: everything live at once is the subscription, so those buttons and their note go.
+    if (!ap.plan.subscribed) {
+      $("ap-all-bar").style.display = "none";
+      $("ap-first-note").textContent = "Open a product to see its price per size next to your current price. " +
+        "Tick up to " + ap.plan.free_limit + " products and press Go live to have autopricing keep them up to date; " +
+        "sizes on Keep my price or a Custom Price are never changed.";
+    }
 
     // Just switched on: the first run still has to make the margins and prices.
     if (answer.preparing) {

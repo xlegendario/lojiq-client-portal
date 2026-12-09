@@ -3221,21 +3221,45 @@ app.post("/api/pricing/price-ending", express.json({ limit: "1kb" }), async (req
  * by the autopricing run in shopify-active-product-sync.
  * ------------------------------------------------------------------ */
 
+/*
+ * The Autopricing tab: for a store with the subscription (Autopricing?), and
+ * since 09-12-2026 also for one on the free autopricing, as a preview of its
+ * whole catalogue (Dario: seeing it is what sells the subscription). The
+ * sync prices that preview (autopricePreview.js) once the store has a
+ * margins row; opening the tab makes one from its agreement.
+ */
 async function autopricingSettings(merchantId) {
   const record = await airtable(AIRTABLE_MERCHANTS_TABLE).find(merchantId).catch(() => null);
+  const fields = record?.fields || {};
+  const access = autopricingAccess(fields);
 
-  if (!record?.fields?.["Autopricing?"]) return null;
+  if (!access.subscribed && !access.free) return null;
 
-  const rows = await supabaseCall(
-    `autoprice_settings?select=margin_bands,updated_at&merchant_record_id=eq.${encodeURIComponent(merchantId)}`
-  ).catch(() => null);
+  const forStore = `merchant_record_id=eq.${encodeURIComponent(merchantId)}`;
+  const read = () => supabaseCall(`autoprice_settings?select=margin_bands,updated_at&${forStore}`).catch(() => null);
+  let rows = await read();
+
+  if (!access.subscribed && !(Array.isArray(rows) && rows[0])) {
+    await ensureMarginsRow(merchantId, fields).catch(() => false);
+    rows = await read();
+  }
 
   const row = Array.isArray(rows) && rows[0] ? rows[0] : null;
+  // A free store's preview exists once the sync has priced something for it.
+  const priced = row && !access.subscribed
+    ? Boolean((await supabaseCall(`autoprice_listings?select=sku&${forStore}&basis=not.is.null&limit=1`).catch(() => []))?.length)
+    : true;
 
-  return { ...(row || {}), preparing: !row, merchant_fields: record.fields };
+  return {
+    ...(row || {}),
+    preparing: !row || !priced,
+    subscribed: access.subscribed,
+    free_limit: FREE_AUTOPRICING,
+    merchant_fields: fields
+  };
 }
 
-const PREPARING = "Autopricing is being set up for your store: your starting margins and prices appear after the next run, within six hours.";
+const PREPARING = "Autopricing is being set up for your store: your prices appear after the next run, within six hours.";
 
 function cleanBands(raw) {
   return (Array.isArray(raw) ? raw : [])
@@ -3289,13 +3313,21 @@ app.get("/api/autopricing", async (req, res) => {
     const settings = await autopricingSettings(merchantId);
 
     if (!settings) return res.json({ ok: true, enabled: false });
-    if (settings.preparing) return res.json({ ok: true, enabled: true, preparing: true, message: PREPARING, bands: [] });
+
+    const plan = {
+      subscribed: settings.subscribed,
+      free_limit: settings.free_limit,
+      used: settings.subscribed ? null : (await liveAutopricing(merchantId)).size
+    };
+
+    if (settings.preparing) return res.json({ ok: true, enabled: true, preparing: true, message: PREPARING, bands: [], ...plan });
 
     const record = { fields: settings.merchant_fields };
 
     res.json({
       ok: true,
       enabled: true,
+      ...plan,
       bands: cleanBands(settings.margin_bands),
       price_ending: priceEndingOf(record?.fields),
       updated_at: settings.updated_at
@@ -3444,6 +3476,11 @@ app.post("/api/autopricing/live", express.json({ limit: "50kb" }), async (req, r
       my price or a Custom Price stay as they are either way.
     */
     if (req.body?.all === true) {
+      // Everything at once is the subscription; the free plan goes product by product (refuseAutopricing).
+      if (live && !settings.subscribed) {
+        return res.status(403).json({ error: `Autopricing is free for ${FREE_AUTOPRICING} products. For your whole catalogue, see the Pricing tab.` });
+      }
+
       const search = asText(req.body?.search).replace(/[^\p{L}\p{N} .\-\/]/gu, "").trim();
       const filter = search ? `&or=(sku.ilike.*${encodeURIComponent(search)}*,name.ilike.*${encodeURIComponent(search)}*)` : "";
       const all = [];
