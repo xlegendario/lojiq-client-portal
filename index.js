@@ -970,6 +970,20 @@ function getAllocatedSupplierShippingStatus(f) {
   const supplierStatus = displayValue(f["Supplier Shipping Status"]);
   if (supplierStatus) return supplierStatus;
 
+  /*
+   * A consignor pair that comes to our warehouse first (an inbound batch,
+   * or a single inbound label): the store follows it to Huizen here, on the
+   * same words as a StockX or GOAT pair.
+   */
+  const inboundStatus = displayValue(f["Inbound Status"]);
+  const inboundTracking = displayValue(f["Inbound Tracking Number"]);
+
+  if (inboundStatus === "Received") return "Order received by Lojiq";
+  if (inboundStatus === "In Batch") return "Order is being prepaired";
+  if (inboundStatus === "Awaiting Shipment" || inboundStatus === "In Transit") {
+    return inboundTracking ? "Order shipped to Lojiq" : "Order is being prepaired";
+  }
+
   const stockxStatus = displayValue(f["StockX Order Status"]);
   const stockxTrackingUrl = displayValue(f["StockX Tracking URL"]);
   const goatStatus = displayValue(f["GOAT Order Status"]);
@@ -1013,7 +1027,8 @@ function getAllocatedSupplierShippingStatus(f) {
 function getAllocatedTrackingNumber(f) {
   return (
     displayValue(f["StockX Tracking Number"]) ||
-    displayValue(f["GOAT Tracking Number"])
+    displayValue(f["GOAT Tracking Number"]) ||
+    displayValue(f["Inbound Tracking Number"])
   );
 }
 
