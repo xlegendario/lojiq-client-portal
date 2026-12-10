@@ -280,6 +280,7 @@
   .gmodel { height: 34px; background: #0D0D10; border-bottom: 1px solid #1F1F24; font-size: 12.5px; }
   .gmodel .label { grid-column: 2 / -1; }
   .gmodel .label span { color: var(--muted); }
+  .gbrand { height: 40px; background: #141418; font-size: 14px; }
   .gmore { min-height: 36px; border-bottom: 1px solid #1A1A1F; }
   .gmore .linkbtn { grid-column: 3 / -1; justify-self: start; background: none; border: 0; padding: 0; color: var(--primary-soft); font: inherit; font-size: 13px; cursor: pointer; }
   .gmore .linkbtn:hover { text-decoration: underline; }
@@ -773,10 +774,24 @@
   function drawMine() {
     const { items, total } = state.mine;
     /*
-      One alphabetical list, no model headers: the list is sorted by name
-      page by page, so headers split a model and repeated "Other models".
+      Sorted by brand, then model (the server, catalogueMine.js): a heading
+      per brand, and per model within it. Products without a known model
+      come last in their brand, once, under "Other models".
     */
-    const html = items.map(mineRow).join("");
+    let html = "", brand = null, model = null;
+    for (const item of items) {
+      const b = item.brand_group || "";
+      if (b !== brand) {
+        brand = b;
+        model = null;
+        html += '<div class="grow mgrid gmodel gbrand"><span></span><span class="label"><strong>' + esc(b || "Other brands") + "</strong></span></div>";
+      }
+      if ((item.model || "") !== model) {
+        model = item.model || "";
+        html += '<div class="grow mgrid gmodel"><span></span><span class="label">' + esc(model || "Other models") + "</span></div>";
+      }
+      html += mineRow(item);
+    }
 
     $("count-mine").textContent = total ? "· " + total.toLocaleString("nl-NL") : "";
 

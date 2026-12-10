@@ -15,6 +15,7 @@ import { createSavedFilters } from "./admin/adminFilters.js";
 import { suggestedItems } from "./shelfSuggested.js";
 import { cachedRead, categoryOf, createStockCache, normSku, query, sizePrices, summarise, trendingSkus } from "./catalogueAdd.js";
 import { allSizes, pageBands } from "./catalogueSizes.js";
+import { sortMine } from "./catalogueMine.js";
 import { normalizeSize } from "./vendor/sizes.js";
 import { modelFor } from "./vendor/models.js";
 import { STORE_MARGINS, readStoreMargins, sellingPriceFor } from "./vendor/storePricing.js";
@@ -2178,6 +2179,63 @@ function pageArgs(req) {
   };
 }
 
+/*
+ * A store's whole catalogue, kept a minute per store: My products reads it on
+ * every search keystroke to sort it (catalogueMine.js). Changes to it come
+ * from the daily product sync, so a minute old is current.
+ */
+const catalogueCache = new Map();
+
+function catalogueRows(merchantId) {
+  let read = catalogueCache.get(merchantId);
+  if (!read) {
+    read = cachedRead(() => readAllRows(`store_catalogue_products?select=*&merchant_record_id=eq.${encodeURIComponent(merchantId)}&order=shopify_product_id.asc`), 60 * 1000);
+    catalogueCache.set(merchantId, read);
+  }
+  return read();
+}
+
+/*
+ * What store_catalogue_mine added to a catalogue row, for one page: how many
+ * sizes and pairs we hold of it, and the store's choice on it.
+ */
+async function mineDetails(rows) {
+  if (!rows.length) return rows;
+
+  const merchantId = rows[0].merchant_record_id;
+  const skus = [...new Set(rows.map((r) => normSku(r.sku)).filter(Boolean))];
+  const list = encodeURIComponent(skus.map((s) => `"${s.replace(/"/g, "")}"`).join(","));
+  const [stock, choices] = await Promise.all([
+    skus.length ? readAllRows(`consignment_stock_levels?select=sku,stock_level&stock_level=gt.0&sku=in.(${list})&order=sku.asc`).catch(() => []) : [],
+    skus.length
+      ? supabaseCall(`store_catalogue_choices?select=sku,choice,photos,status&merchant_record_id=eq.${encodeURIComponent(merchantId)}&sku=in.(${list})`).catch(() => [])
+      : []
+  ]);
+
+  const ours = new Map();
+  for (const r of stock) {
+    const sku = normSku(r.sku);
+    const o = ours.get(sku) || { our_sizes: 0, our_pairs: 0 };
+    o.our_sizes += 1;
+    o.our_pairs += Number(r.stock_level) || 0;
+    ours.set(sku, o);
+  }
+  const choiceOf = new Map((choices || []).map((c) => [normSku(c.sku), c]));
+
+  return rows.map((row) => {
+    const o = ours.get(normSku(row.sku));
+    const c = choiceOf.get(row.sku) || choiceOf.get(normSku(row.sku));
+    return {
+      ...row,
+      our_sizes: o ? o.our_sizes : null,
+      our_pairs: o ? o.our_pairs : null,
+      choice: c?.choice ?? null,
+      photos: c?.photos ?? null,
+      choice_status: c?.status ?? null
+    };
+  });
+}
+
 app.get("/api/catalogue/mine", async (req, res) => {
   try {
     const merchantId = await shelfMerchantId(req, res);
@@ -2187,19 +2245,22 @@ app.get("/api/catalogue/mine", async (req, res) => {
     const status = ["active", "inactive"].includes(asText(req.query.status)) ? asText(req.query.status) : null;
     const ours = ["yes", "no"].includes(asText(req.query.ours)) ? asText(req.query.ours) : null;
 
-    const [answer, flags] = await Promise.all([
-      supabaseRpc("store_catalogue_mine", {
-        p_merchant: merchantId,
-        p_search: asText(req.query.search).trim() || null,
-        p_status: status,
-        p_ours: ours,
-        ...pageArgs(req)
-      }),
-      storePricingFlags(merchantId)
+    const [all, flags, stock] = await Promise.all([
+      catalogueRows(merchantId),
+      storePricingFlags(merchantId),
+      ours ? catalogueStock().catch(() => []) : []
     ]);
 
-    const page = answer || { total: 0, active: 0, items: [] };
-    page.items = await withPriceModes(merchantId, page.items || [], flags);
+    // Brand, then model, then name (catalogueMine.js); details only for the page shown.
+    const sorted = sortMine(all || [], {
+      search: asText(req.query.search).trim(),
+      status,
+      ours,
+      held: new Set(stock.map((p) => normSku(p.sku)))
+    });
+    const { p_limit, p_offset } = pageArgs(req);
+    const page = { total: sorted.total, active: sorted.active, items: await mineDetails(sorted.rows.slice(p_offset, p_offset + p_limit)) };
+    page.items = await withPriceModes(merchantId, page.items, flags);
 
     // "Autopricing from": the lowest price autopricing sets, next to the shop's own "from".
     if (flags.autopricing) {
