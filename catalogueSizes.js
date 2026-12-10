@@ -8,7 +8,7 @@
  * pagePrices.js) - the market's cheapest fresh cost plus the store's
  * margins. A size the market has no fresh cost for has no price yet.
  */
-import { priceSize, readOwnBands } from "./vendor/autoprice.js";
+import { allowedSources, outlierKeys, priceSize, readOwnBands } from "./vendor/autoprice.js";
 import { normalizeSize } from "./vendor/sizes.js";
 import { STORE_MARGINS } from "./vendor/storePricing.js";
 
@@ -51,12 +51,15 @@ export function allSizes({ held = [], marketSizes = [], prices = [], merchantFie
     seen.get(key)[r.source] = { cost: Number(r.cost), observedAt: r.observed_at };
   }
 
+  // Fake asks far above the product's other sizes get no price (outlierKeys).
+  const outliers = outlierKeys(new Map([...seen].map(([k, v]) => ["P|" + k, v])), { now, sources: allowedSources(merchantFields) });
+
   for (const size of [...marketSizes, ...seen.keys()]) {
     const key = normalizeSize(size);
     if (!key || rows.has(key)) continue;
 
     const decided = seen.has(key)
-      ? priceSize({ observations: seen.get(key), merchantFields, ownBands: bands, now })
+      ? priceSize({ observations: seen.get(key), merchantFields, ownBands: bands, outlier: outliers.has("P|" + key), now })
       : null;
     const open = decided?.status === "open" && decided.price > 0;
 
