@@ -396,7 +396,7 @@
           <option value="no">Without Lojiq stock</option>
         </select>
       </div>
-      <div class="bulkbar" id="mine-apbar" hidden>
+      <div class="bulkbar" id="mine-apbar" style="display: none">
         <button class="btn" type="button" id="mine-ap-all">Put all on autopricing</button>
         <button class="btn" type="button" id="mine-ap-none">Take all off autopricing</button>
         <span class="hint">Follows your search: with a search open, only the products that match. Sizes switched off keep their price.</span>
@@ -772,15 +772,11 @@
 
   function drawMine() {
     const { items, total } = state.mine;
-    let html = "", model = null;
-
-    for (const item of items) {
-      if ((item.model || "") !== model) {
-        model = item.model || "";
-        html += '<div class="grow mgrid gmodel"><span></span><span class="label"><strong>' + esc(model || "Other models") + "</strong></span></div>";
-      }
-      html += mineRow(item);
-    }
+    /*
+      One alphabetical list, no model headers: the list is sorted by name
+      page by page, so headers split a model and repeated "Other models".
+    */
+    const html = items.map(mineRow).join("");
 
     $("count-mine").textContent = total ? "· " + total.toLocaleString("nl-NL") : "";
 
@@ -831,7 +827,8 @@
       };
       $("tab-mine").classList.toggle("ap-on", mine.flags.autopricing);
       $("h-apfrom").hidden = !mine.flags.autopricing;
-      $("mine-apbar").hidden = !(mine.flags.autopricing && mine.flags.subscribed);
+      // style, not hidden: .bulkbar sets its own display.
+      $("mine-apbar").style.display = mine.flags.autopricing && mine.flags.subscribed ? "" : "none";
       const freeNote = answer.autopricing_subscribed ? "" : ` (free for ${mine.flags.free_limit} products, see Pricing)`;
       state.priceSync = mine.flags.price_sync;
       state.mine.total = Number(answer.total) || 0;
