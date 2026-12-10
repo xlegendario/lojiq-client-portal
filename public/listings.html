@@ -1441,30 +1441,31 @@
 
     const picture = item.picture ? '<img src="' + esc(item.picture) + '" alt="">' : "";
 
-    if (item.estimate) {
-      $("drawer-body").innerHTML = picture +
-        '<p class="lead2">Not in Lojiq Stock yet. Every size gets a price from the market' +
-        (item.lojiq_from ? " (from about " + euro(item.lojiq_from) + ")" : "") +
-        " plus your margins, and we source the pair when it sells.</p>";
-      return;
-    }
-
     $("drawer-body").innerHTML = picture + '<p class="loading">Loading&hellip;</p>';
 
     try {
       const answer = await api("/api/catalogue/add/sizes?sku=" + encodeURIComponent(sku));
       if (add.open !== sku) return;
 
+      const sizes = answer.sizes || [];
+      const lead = item.estimate
+        ? "Not in Lojiq Stock yet. Every size gets a page with a price from the market plus your margins, and we source the pair when your customer orders."
+        : "Sizes with Lojiq Stock show as in stock in your shop, with their delivery time. The other sizes get a page too; we source the pair when your customer orders.";
+
       $("drawer-body").innerHTML = picture +
-        '<p class="lead2">Every size with Lojiq Stock shows as in stock in your shop, with its delivery time.</p>' +
-        "<table><thead><tr><th>Size</th><th>Lojiq Stock</th><th class=\"num\">Lojiq price</th><th class=\"num\">Selling price</th></tr></thead><tbody>" +
-        (answer.sizes || []).map((s) =>
-          "<tr><td class=\"sizecell\">" + esc(s.size) + "</td>" +
-          "<td>" + s.pairs + (s.pairs === 1 ? " pair" : " pairs") + ' · <span class="' + (s.delivery === "48h" ? "yes" : "no") + '">' + esc(s.delivery) + "</span></td>" +
-          '<td class="num">' + euro(s.lojiq_price) + "</td>" +
-          '<td class="num">' + euro(s.selling_price) + "</td></tr>"
-        ).join("") +
-        "</tbody></table>" +
+        '<p class="lead2">' + lead + "</p>" +
+        (sizes.length
+          ? "<table><thead><tr><th>Size</th><th>Lojiq Stock</th><th class=\"num\">Lojiq price</th><th class=\"num\">Selling price</th></tr></thead><tbody>" +
+            sizes.map((s) =>
+              "<tr><td class=\"sizecell\">" + esc(s.size) + "</td>" +
+              (s.sourced
+                ? '<td class="dim">Sourced on order</td>'
+                : "<td>" + s.pairs + (s.pairs === 1 ? " pair" : " pairs") + ' · <span class="' + (s.delivery === "48h" ? "yes" : "no") + '">' + esc(s.delivery) + "</span></td>") +
+              '<td class="num">' + (s.lojiq_price ? euro(s.lojiq_price) : '<span class="dim">—</span>') + "</td>" +
+              '<td class="num">' + (s.selling_price ? euro(s.selling_price) : '<span class="dim">Not priced yet</span>') + "</td></tr>"
+            ).join("") +
+            "</tbody></table>"
+          : '<p class="empty">Not priced yet: the market has no price for this product yet.</p>') +
         '<p class="note">The selling price is set once when you add the product. After that your prices are yours, unless you choose Lojiq pricing or Autopricing.</p>';
     } catch (err) {
       $("drawer-body").innerHTML = picture + problemHtml(err);

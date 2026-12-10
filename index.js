@@ -14,6 +14,7 @@ import { createAuditLog } from "./admin/adminAudit.js";
 import { createSavedFilters } from "./admin/adminFilters.js";
 import { suggestedItems } from "./shelfSuggested.js";
 import { cachedRead, categoryOf, createStockCache, normSku, query, sizePrices, summarise, trendingSkus } from "./catalogueAdd.js";
+import { allSizes, pageBands } from "./catalogueSizes.js";
 import { modelFor } from "./vendor/models.js";
 import { STORE_MARGINS, readStoreMargins, sellingPriceFor } from "./vendor/storePricing.js";
 import { startBands } from "./vendor/storeMargins.js";
@@ -2659,7 +2660,7 @@ app.get("/api/catalogue/shop-policy", async (req, res) => {
   }
 });
 
-/* The sizes of one product we hold, with both prices, for the side panel. */
+/* Every size of a product, with both prices, for the side panel (catalogueSizes.js). */
 app.get("/api/catalogue/add/sizes", async (req, res) => {
   try {
     const merchantId = await shelfMerchantId(req, res);
@@ -2669,22 +2670,32 @@ app.get("/api/catalogue/add/sizes", async (req, res) => {
     const sku = catalogueSku(req.query.sku);
     if (!sku) return res.status(400).json({ error: "Which product?" });
 
-    const [stock, fields] = await Promise.all([catalogueStock(), pricingFieldsFor(merchantId)]);
+    const code = `"${sku.replace(/"/g, "")}"`;
+    const [stock, fields, margins, products, prices] = await Promise.all([
+      catalogueStock(),
+      pricingFieldsFor(merchantId),
+      storeMarginsRow(merchantId),
+      supabaseCall(`market_products?select=stockx_sizes&sku=in.(${encodeURIComponent(code)})`).catch(() => []),
+      readAllRows(`market_prices?select=size,source,cost,observed_at&sku=in.(${encodeURIComponent(code)})&order=size.asc,source.asc`).catch(() => [])
+    ]);
     const product = stock.find((p) => p.sku === sku);
+
+    const held = (product?.sizes || []).map((size) => {
+      const { lojiq, selling } = sizePrices(size, fields);
+      return {
+        size: size.size,
+        pairs: (size.fast?.pairs || 0) + (size.slow?.pairs || 0),
+        delivery: size.fast ? "48h" : "3-5 days",
+        lojiq_price: lojiq,
+        selling_price: selling
+      };
+    });
+    const listed = Array.isArray(products?.[0]?.stockx_sizes) ? products[0].stockx_sizes.map((s) => s?.eu).filter(Boolean) : [];
 
     res.json({
       ok: true,
       sku,
-      sizes: (product?.sizes || []).map((size) => {
-        const { lojiq, selling } = sizePrices(size, fields);
-        return {
-          size: size.size,
-          pairs: (size.fast?.pairs || 0) + (size.slow?.pairs || 0),
-          delivery: size.fast ? "48h" : "3-5 days",
-          lojiq_price: lojiq,
-          selling_price: selling
-        };
-      })
+      sizes: allSizes({ held, marketSizes: listed, prices, merchantFields: fields, bands: pageBands(fields, margins?.margin_bands) })
     });
   } catch (err) {
     console.error("Failed to read a product's sizes:", err);
