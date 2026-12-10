@@ -147,10 +147,6 @@
 
 
   /* Autopricing */
-  .ap-intro { color: var(--muted); font-size: 13px; margin: 0 0 12px; max-width: 80ch; }
-  .ap-status { border: 1px solid var(--border); background: var(--panel); border-radius: 11px; padding: 10px 12px; margin-bottom: 12px; font-size: 13px; }
-  .ap-status.test { border-color: rgba(245, 165, 36, 0.45); }
-  .ap-status.live { border-color: rgba(34, 197, 94, 0.45); }
   .pr-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 16px; align-items: start; }
   .pr-card { border: 1px solid var(--border); background: var(--panel); border-radius: 14px; padding: 20px; }
   .pr-card h2 { margin: 0 0 4px; font-size: 16px; }
@@ -246,11 +242,6 @@
   .pr-meter span { display: block; height: 100%; border-radius: 99px; background: var(--primary); }
   .pr-state { font-size: 12.5px; color: var(--muted); margin: 10px 0 0; }
   .pr-state.unsaved { color: var(--amber); }
-  .ap-margins { border: 1px solid var(--border); background: var(--panel); border-radius: 11px; padding: 10px 12px; margin-bottom: 14px; }
-  .ap-margins summary { cursor: pointer; font-weight: 600; }
-  .ap-margins table { max-width: 420px; margin: 8px 0; }
-  .ap-margins .amount { width: 110px; }
-  .ap-ending { display: flex; align-items: center; gap: 8px; margin: 10px 0 4px; font-size: 13px; }
   .bulkbar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 12px; }
   .bulkbar .hint { color: var(--muted); font-size: 12.5px; }
   .head.ap { cursor: default; }
@@ -314,6 +305,12 @@
   @media (min-width: 1000px) { .drawer-open .selbar { left: calc((100% - 560px) / 2); width: min(600px, calc(100% - 600px)); } }
   .grow.mgrid { grid-template-columns: 24px 40px minmax(0, 1fr) 84px 132px 120px 150px; }
   .gitem.mgrid { cursor: pointer; }
+  /* With autopricing: an "Autopricing from" column next to the shop's own "from". */
+  .ap-on .grow.mgrid { grid-template-columns: 24px 40px minmax(0, 1fr) 84px 132px 110px 120px 150px; }
+  .apbox { border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; margin: 0 0 10px; font-size: 13px; color: #B9B9C2; display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
+  .apbox.on { border-color: rgba(34, 197, 94, 0.45); }
+  .apbox p { margin: 0; flex: 1 1 260px; }
+  .apbox strong { color: var(--text); }
   .gitem.draft .name { color: var(--muted); }
   .mstatus { display: flex; gap: 4px; flex-wrap: wrap; }
   .dtoggle { margin: 0 0 8px; }
@@ -351,6 +348,8 @@
   @media (max-width: 760px) {
     .grow.mgrid { grid-template-columns: 24px 40px minmax(0, 1fr) 110px; }
     .grow.mgrid > :nth-child(4), .grow.mgrid > :nth-child(6), .grow.mgrid > :nth-child(7) { display: none; }
+    .ap-on .grow.mgrid { grid-template-columns: 24px 40px minmax(0, 1fr) 110px; }
+    .ap-on .grow.mgrid > :nth-child(8) { display: none; }
     .grow { grid-template-columns: 24px 40px minmax(0, 1fr) 44px 92px; }
     .grow > :nth-child(5), .grow > :nth-child(6) { display: none; }
     .switches { margin-left: 0; }
@@ -381,7 +380,6 @@
       <button class="tab" role="tab" data-tab="mine" aria-selected="false">My products <span class="n" id="n-mine"></span></button>
       <button class="tab" role="tab" data-tab="pricing" aria-selected="false" id="tab-btn-pricing">Pricing</button>
       <button class="tab" role="tab" data-tab="suggested" aria-selected="false" id="tab-btn-suggested" hidden>Suggested <span class="n" id="n-suggested"></span></button>
-      <button class="tab" role="tab" data-tab="autopricing" aria-selected="false" id="tab-btn-autopricing" hidden>Autopricing <span class="n" id="n-autopricing"></span></button>
     </div>
 
     <section id="tab-mine" hidden>
@@ -398,6 +396,11 @@
           <option value="no">Without Lojiq stock</option>
         </select>
       </div>
+      <div class="bulkbar" id="mine-apbar" hidden>
+        <button class="btn" type="button" id="mine-ap-all">Put all on autopricing</button>
+        <button class="btn" type="button" id="mine-ap-none">Take all off autopricing</button>
+        <span class="hint">Follows your search: with a search open, only the products that match. Sizes switched off keep their price.</span>
+      </div>
       <div class="table">
         <div class="grow mgrid ghead">
           <label class="cb"><input type="checkbox" id="mine-all" aria-label="Select all shown"></label>
@@ -406,6 +409,7 @@
           <span class="num">Lojiq Stock</span>
           <span>Lojiq pricing</span>
           <span class="num">Selling price from</span>
+          <span class="num" id="h-apfrom" hidden>Autopricing from</span>
           <span>Status</span>
         </div>
         <div id="rows-mine"><p class="loading">Loading&hellip;</p></div>
@@ -603,69 +607,6 @@
       </div>
     </section>
 
-    <section id="tab-autopricing" hidden>
-      <p class="ap-intro">
-        Autopricing prices every size of your active products from the lowest market price a pair can be
-        bought for, plus your margins from the Pricing tab. Sizes with a Custom Price keep it. Sizes without a recent market
-        price are left as they are.
-      </p>
-      <div class="ap-status" id="ap-status"></div>
-
-      <details class="ap-margins" id="ap-margins">
-        <summary>Your margins</summary>
-        <p class="note" style="margin: 8px 0 0">
-          Per cost band: a pair that costs us at least "Cost from" gets this margin on top. Only for autopricing;
-          it does not change your agreement with Lojiq. Save, and the prices below follow at once.
-        </p>
-        <label class="ap-ending">Prices end in
-          <select class="select" id="ap-ending">
-            <option value="0">Whole euros (325)</option>
-            <option value="0.5">,50 (324,50)</option>
-            <option value="0.9">,90 (324,90)</option>
-            <option value="0.95">,95 (324,95)</option>
-            <option value="0.99">,99 (324,99)</option>
-            <option value="9">A 9 (329)</option>
-          </select>
-        </label>
-        <table>
-          <thead><tr><th>Cost from</th><th>Margin</th><th></th></tr></thead>
-          <tbody id="ap-bands"></tbody>
-        </table>
-        <div class="bulkbar">
-          <button class="btn" type="button" id="ap-add-band">Add band</button>
-          <button class="btn primary" type="button" id="ap-save">Save margins</button>
-        </div>
-      </details>
-
-      <div class="tools">
-        <input class="input search" id="search-ap" type="search" placeholder="Product or style code" autocomplete="off">
-        <select class="select" id="ap-live">
-          <option value="">Live and test mode</option>
-          <option value="yes">Live</option>
-          <option value="no">Test mode</option>
-        </select>
-        <span class="count" id="count-ap"></span>
-      </div>
-
-      <p class="note" id="ap-first-note" style="margin: 0 0 10px">
-        Going live for the first time? Open the products whose prices you want to keep and press "Keep my price"
-        on those sizes, or leave whole products unticked. Then put the rest live in one go: sizes on Keep my price
-        or a Custom Price are never changed.
-      </p>
-      <div class="bulkbar">
-        <label class="check"><input type="checkbox" id="ap-all-shown"> Select all shown</label>
-        <button class="btn primary" type="button" id="ap-go-live" disabled>Go live</button>
-        <button class="btn" type="button" id="ap-to-test" disabled>Back to test mode</button>
-        <span class="hint" id="ap-selected">Tick products to put them live, or back in test mode.</span>
-      </div>
-      <div class="bulkbar" id="ap-all-bar">
-        <button class="btn" type="button" id="ap-all-live">Put all products live</button>
-        <button class="btn" type="button" id="ap-all-test">Put all back in test mode</button>
-        <span class="hint">Follows your search: with a search open, only the products that match.</span>
-      </div>
-
-      <div class="rows" id="rows-ap"><p class="loading">Loading&hellip;</p></div>
-    </section>
   </div>
 
 <script>
@@ -813,9 +754,20 @@
         '<span class="num">' + (ours ? ours + ' <span class="dim">of ' + item.sizes + "</span>" : '<span class="dim">—</span>') + "</span>" +
         "<span>" + modeToggle(item) + "</span>" +
         '<span class="num">' + (item.price_low > 0 ? euro(item.price_low) : '<span class="dim">—</span>') + "</span>" +
+        (mine.flags.autopricing ? '<span class="num">' + apFrom(item) + "</span>" : "") +
         '<span class="mstatus">' + mineStatus(item) + "</span>" +
       "</div>"
     );
+  }
+
+  // "Autopricing from", green when below the shop's own "from", amber when above.
+  function apFrom(item) {
+    if (!mine.flags.autopricing_ready) return '<span class="dim">Soon</span>';
+    const v = Number(item.autopricing_from);
+    if (!(v > 0)) return '<span class="dim">Not priced yet</span>';
+    const now = Number(item.price_low);
+    const tone = now > 0 && v < now - 0.005 ? "down" : now > 0 && v > now + 0.005 ? "up" : "";
+    return '<span class="' + tone + '">' + euro(v) + "</span>";
   }
 
   function drawMine() {
@@ -870,8 +822,17 @@
     try {
       const answer = await api("/api/catalogue/mine?" + query);
 
-      mine.flags = { price_sync: Boolean(answer.price_sync), autopricing: Boolean(answer.autopricing) };
-      const freeNote = answer.autopricing_subscribed ? "" : ` (free for ${Number(answer.autopricing_free) || 10} products, see Pricing)`;
+      mine.flags = {
+        price_sync: Boolean(answer.price_sync),
+        autopricing: Boolean(answer.autopricing),
+        autopricing_ready: Boolean(answer.autopricing_ready),
+        subscribed: Boolean(answer.autopricing_subscribed),
+        free_limit: Number(answer.autopricing_free) || 10
+      };
+      $("tab-mine").classList.toggle("ap-on", mine.flags.autopricing);
+      $("h-apfrom").hidden = !mine.flags.autopricing;
+      $("mine-apbar").hidden = !(mine.flags.autopricing && mine.flags.subscribed);
+      const freeNote = answer.autopricing_subscribed ? "" : ` (free for ${mine.flags.free_limit} products, see Pricing)`;
       state.priceSync = mine.flags.price_sync;
       state.mine.total = Number(answer.total) || 0;
       state.mine.items = more ? state.mine.items.concat(answer.items || []) : (answer.items || []);
@@ -882,10 +843,10 @@
       $("note-mine").hidden = false;
       $("note-mine").textContent = mine.flags.price_sync
         ? "Lojiq: sizes with Lojiq Stock sell at our price, the other sizes keep yours. Custom: your prices stay on every size, and you can change them here." +
-          (mine.flags.autopricing ? " Autopricing: every size priced from the market with your margins" + freeNote + "." : "") +
-          " Changes reach your shop within half an hour."
+          " Changes reach your shop within half an hour." +
+          (mine.flags.autopricing ? " Autopricing from: what autopricing would charge, from the market plus your margins. Open a product to see it per size and turn it on" + freeNote + "." : "")
         : "Lojiq does not change your prices: the prices shown are yours, set in Shopify." +
-          (mine.flags.autopricing ? " Autopricing prices a product for you once you switch it on" + freeNote + "." : "");
+          (mine.flags.autopricing ? " Autopricing from: what autopricing would charge, from the market plus your margins. Open a product to see it per size and turn it on" + freeNote + "." : "");
 
       drawMine();
       if (mine.open) paintMineDrawer();
@@ -994,6 +955,51 @@
     refreshMode(true);
   }
 
+  // Autopricing for this product: what it does, and the one button to turn it on or off.
+  function apBox(item) {
+    if (!mine.flags.autopricing) return "";
+    if (item.price_mode === "autopricing") {
+      return '<div class="apbox on"><p><strong>Autopricing is on.</strong> Every size follows the market plus your margins; your shop is updated every six hours. Switch a size off to keep your own price on it.</p>' +
+        '<button class="btn" type="button" data-apmode="off">Turn off</button></div>';
+    }
+    const free = mine.flags.subscribed ? "" : " Free for " + mine.flags.free_limit + " products; see the Pricing tab for your whole catalogue.";
+    return '<div class="apbox"><p><strong>Autopricing</strong> would charge the prices in the Autopricing column. Nothing changes in your shop until you turn it on.' + free + "</p>" +
+      '<button class="btn primary" type="button" data-apmode="on"' + (mine.flags.autopricing_ready ? "" : " disabled") + ">Turn on autopricing</button></div>";
+  }
+
+  // One size's autopricing price, in the colour of the change against the shop now.
+  function apCell(g, apOn) {
+    const rows = [...g.cells.values()];
+    if (apOn && rows.length && rows.every((r) => r.mode === "own")) return '<td class="num"><span class="dim">Your price</span></td>';
+    const v = Number(rows.find((r) => r.autopricing > 0)?.autopricing);
+    if (!(v > 0)) return '<td class="num"><span class="dim">' + (mine.flags.autopricing_ready ? "Not priced yet" : "Soon") + "</span></td>";
+    const first = rows[0];
+    const now = Number(first.mode === "custom" && first.custom_price ? first.custom_price : first.store_price);
+    const tone = now > 0 && v < now - 0.005 ? "down" : now > 0 && v > now + 0.005 ? "up" : "";
+    return '<td class="num"><span class="' + tone + '">' + euro(v) + "</span></td>";
+  }
+
+  async function setAutopricing(items, live, button) {
+    if (button) button.disabled = true;
+    try {
+      await api("/api/autopricing/live", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ skus: items.map((i) => i.sku).filter(Boolean), live })
+      });
+      for (const item of items) {
+        item.price_mode = live ? "autopricing" : mine.flags.price_sync ? "custom" : "shopify";
+        mine.sizes.delete(String(item.shopify_product_id));
+      }
+      say(live ? "Autopricing on. Your shop gets these prices within six hours." : "Autopricing off. Your prices stay as they are now.");
+      return true;
+    } catch (err) {
+      say(err.message === "LOGIN" ? "Please log in again first." : err.message);
+      if (button) button.disabled = false;
+      return false;
+    }
+  }
+
   function paintMineDrawer() {
     const key = mine.open;
     const item = key && mineItem(key);
@@ -1004,13 +1010,14 @@
     const priced = mine.flags.price_sync && mode !== "autopricing";
     const sizes = mine.sizes.get(key);
 
-    const head = priced
+    const apOn = mode === "autopricing";
+    const apShown = mine.flags.autopricing && Array.isArray(sizes) && sizes.some((s) => s.autopricing !== undefined);
+
+    const head = apBox(item) + (priced
       ? '<div class="dtoggle">' + modeToggle(item, "Lojiq pricing") + "</div>" +
         '<p class="lead2"><strong>Lojiq on</strong>: while we hold a pair of a size, it sells at our price (from your margins); without our pair your price stays. ' +
         "<strong>Off</strong>: your price always stays. Typing a price switches that size off by itself. Tick sizes to price several at once.</p>"
-      : '<p class="lead2">' + (mode === "autopricing"
-          ? "Autopricing sets every size from the market plus your margins. Switch it off in the Autopricing tab."
-          : "Your prices are set in Shopify; Lojiq never changes them.") + "</p>";
+      : apOn || mine.flags.autopricing ? "" : '<p class="lead2">Your prices are set in Shopify; Lojiq never changes them.</p>');
 
     let table;
     if (!sizes) table = '<p class="loading">Loading&hellip;</p>';
@@ -1043,6 +1050,7 @@
       }
       mine.groups = groups;
       mine.variants = variants;
+      const switches = priced || apOn;
       const pickCell = (g) => priced ? '<td class="pick"><input type="checkbox" data-spick="' + esc(g.size) + '"' + (mine.pick.has(g.size) ? " checked" : "") + ' aria-label="Select size ' + esc(g.size) + '"></td>' : "";
 
       const cell = (s, g, variant) => {
@@ -1076,24 +1084,26 @@
       const allPicked = groups.size > 0 && [...groups.keys()].every((k) => mine.pick.has(k));
       table = sizeBar() + "<table><thead><tr>" +
         (priced ? '<th class="pick"><input type="checkbox" data-spickall' + (allPicked ? " checked" : "") + ' aria-label="Select all sizes"></th>' : "") +
-        "<th>Size</th><th>Lojiq Stock</th><th class=\"num\">Lojiq price</th>" + (priced ? '<th class="lsw">Lojiq</th>' : "") +
-        variants.map((v) => '<th class="num">' + esc(v || "Selling price") + "</th>").join("") + "</tr></thead><tbody>" +
+        "<th>Size</th><th>Lojiq Stock</th><th class=\"num\">Lojiq price</th>" + (switches ? '<th class="lsw">' + (apOn ? "Auto" : "Lojiq") + "</th>" : "") +
+        variants.map((v) => '<th class="num">' + esc(v || (apOn ? "Now in shop" : "Selling price")) + "</th>").join("") +
+        (apShown ? '<th class="num">Autopricing</th>' : "") + "</tr></thead><tbody>" +
         [...groups.values()].sort(bySize).map((g) =>
           "<tr>" + pickCell(g) + '<td class="sizecell">' + esc(g.size) + "</td>" +
           "<td>" + (g.our_stock ? g.our_stock + (g.delivery ? ' <span class="dim">· ' + esc(g.delivery) + "</span>" : "") : '<span class="dim">—</span>') + "</td>" +
           '<td class="num">' + (g.our_stock && g.lojiq_price ? euro(g.lojiq_price) : '<span class="dim">—</span>') + "</td>" +
-          (priced
-            ? '<td class="lsw"><label class="switch mini" title="On: Lojiq prices this size while we hold a pair. Off: your price stays.">' +
+          (switches
+            ? '<td class="lsw"><label class="switch mini" title="' + (apOn ? "On: autopricing sets this size. Off: your price stays." : "On: Lojiq prices this size while we hold a pair. Off: your price stays.") + '">' +
                 '<input type="checkbox" data-szone="' + esc(g.size) + '"' + ([...g.cells.values()].every((r) => r.mode === "auto") ? " checked" : "") +
                 ' aria-label="Lojiq pricing for size ' + esc(g.size) + '"><span class="knob"></span></label></td>'
             : "") +
-          variants.map((v) => cell(g.cells.get(v), g, v)).join("") + "</tr>"
+          variants.map((v) => cell(g.cells.get(v), g, v)).join("") + (apShown ? apCell(g, apOn) : "") + "</tr>"
         ).join("") +
         "</tbody></table>";
     }
 
     $("drawer-body").innerHTML = picture + head + table +
-      (sizes && sizes.length ? '<p class="note">Lojiq price = what you pay Lojiq for the pair. Margin = selling price minus Lojiq price.</p>' : "") +
+      (sizes && sizes.length ? '<p class="note">Lojiq price = what you pay Lojiq for the pair. Margin = selling price minus Lojiq price.' +
+        (apShown ? " Autopricing = the lowest market price for the pair plus your margins from the Pricing tab." : "") + "</p>" : "") +
       mineActions(item);
   }
 
@@ -1142,8 +1152,8 @@
   const MODE_DONE = {
     lojiq: "Lojiq pricing. Sizes with our stock get our price within half an hour.",
     custom: "Custom. Your prices stay as they are.",
-    autopricing: "Autopricing. Prices follow on its next run.",
-    shopify: "Out of autopricing. Your Shopify prices stay as they are."
+    autopricing: "Autopricing on. Your shop gets these prices within six hours.",
+    shopify: "Autopricing off. Your prices stay as they are now."
   };
 
   async function setPriceMode(items, mode) {
@@ -1196,8 +1206,9 @@
         row.mode = mode;
         row.custom_price = null;
       }
+      const apOn = mineItem(mine.open)?.price_mode === "autopricing";
       say(mode === "auto"
-        ? (g.our_stock ? "Size " + g.size + " gets Lojiq's price within half an hour." : "Size " + g.size + " gets Lojiq's price once we hold a pair.")
+        ? (apOn ? "Size " + g.size + " follows autopricing again." : g.our_stock ? "Size " + g.size + " gets Lojiq's price within half an hour." : "Size " + g.size + " gets Lojiq's price once we hold a pair.")
         : "Your price stays on size " + g.size + ".");
       refreshMode();
     } catch (err) {
@@ -1755,7 +1766,6 @@
     $("tab-mine").hidden = state.tab !== "mine";
     $("tab-add").hidden = state.tab !== "add";
     $("tab-suggested").hidden = state.tab !== "suggested";
-    $("tab-autopricing").hidden = state.tab !== "autopricing";
     $("tab-pricing").hidden = state.tab !== "pricing";
 
     if (state.tab === "mine" && !state.mine.loaded) { state.mine.loaded = true; loadMine(); }
@@ -1764,7 +1774,6 @@
     drawSelbar();
     drawMineSelbar();
     if (state.tab === "suggested" && !state.suggested.loaded) { state.suggested.loaded = true; loadSuggested(); }
-    if (state.tab === "autopricing" && !ap.loaded) { ap.loaded = true; loadAp(); }
     if (state.tab === "pricing") loadPricing();
   });
 
@@ -1835,6 +1844,12 @@
     if (event.target.closest("[data-slojiq]")) {
       event.target.disabled = true;
       return applyToPicked("auto");
+    }
+
+    const apmode = event.target.closest("[data-apmode]");
+    if (apmode) {
+      if (await setAutopricing([item], apmode.dataset.apmode === "on", apmode)) { drawMine(); openMine(mine.open); }
+      return;
     }
 
     const button = event.target.closest("[data-choose]");
@@ -1990,262 +2005,25 @@
   loadAdd();
 
   // The weekly trend list is the Trending view of Add products now; the old Suggested tab stays hidden.
-  /* ------------------------------------------------------------ autopricing */
+  /* -------------------------------------------- autopricing, whole catalogue */
 
-  const ap = { items: [], total: 0, live: 0, bands: [], selected: new Set(), open: new Set(), loaded: false };
-
-  function apDiff(now, next) {
-    if (!(now > 0) || !(next > 0)) return "—";
-
-    const d = Math.round((next - now) * 100) / 100;
-
-    if (Math.abs(d) < 0.005) return '<span class="no">same</span>';
-
-    return '<span class="' + (d < 0 ? "down" : "up") + '">' + (d > 0 ? "+" : "−") + euro(Math.abs(d)) + "</span>";
-  }
-
-  function apNote(s) {
-    if (s.state === "own") return "Keeps your price" + apKeepButton(s, false);
-    if (s.state === "custom") return "Custom Price, left alone";
-    if (s.state === "no_price") return "No recent market price, left as it is" + apKeepButton(s, true);
-    if (s.state === "not_read_yet") return "Not priced yet" + apKeepButton(s, true);
-    return (s.source ? "Market" : "") + apKeepButton(s, true);
-  }
-
-  // Keep my price = price_mode own on that size (/api/listings/price), the same switch as in My catalogue.
-  function apKeepButton(s, keep) {
-    if (!s.id) return "";
-    return ' <button class="btn small" type="button" data-keep="' + (keep ? "own" : "auto") + '" data-id="' + esc(s.id) + '">' +
-      (keep ? "Keep my price" : "Use autopricing") + "</button>";
-  }
-
-  function apSummary(item) {
-    const priced = item.sizes.filter((s) => s.will_be > 0);
-    const diffs = priced.filter((s) => s.shop_price > 0).map((s) => s.will_be - s.shop_price).sort((a, b) => a - b);
-    const median = diffs.length ? diffs[Math.floor(diffs.length / 2)] : null;
-
-    return item.sizes.length + (item.sizes.length === 1 ? " size" : " sizes") + " · " + priced.length + " priced" +
-      (median === null ? "" : " · typical change " + (median > 0 ? "+" : median < 0 ? "−" : "") + euro(Math.abs(median)));
-  }
-
-  function apCard(item) {
-    const isOpen = ap.open.has(item.sku);
-    const sizes = [...item.sizes].sort(bySize);
-
-    return (
-      '<div class="card' + (isOpen ? " open" : "") + '" data-ap="' + esc(item.sku) + '">' +
-        '<div class="head ap">' +
-          '<input type="checkbox" data-pick aria-label="Select ' + esc(item.name || item.sku) + '"' + (ap.selected.has(item.sku) ? " checked" : "") + ">" +
-          '<button class="toggle" type="button" data-toggle aria-expanded="' + isOpen + '">' +
-            (item.picture_url ? '<img src="' + esc(item.picture_url) + '" alt="" loading="lazy">' : '<span class="blank"></span>') +
-            '<span class="what">' +
-              "<strong>" + esc(item.name || item.sku) + "</strong>" +
-              '<span class="sub">' + esc(item.sku) + " · " + esc(apSummary(item)) + "</span>" +
-              '<span class="pills">' + (item.live ? '<span class="pill live">Live</span>' : '<span class="pill test">Test mode</span>') + "</span>" +
-            "</span>" +
-            '<span class="chev">&#9654;</span>' +
-          "</button>" +
-        "</div>" +
-        (isOpen
-          ? '<div class="body"><table><thead><tr><th>Size</th><th class="num">Now in shop</th><th class="num">Autopricing</th><th class="num">Change</th><th class="fill hide">Note</th></tr></thead><tbody>' +
-            sizes.map((s) =>
-              "<tr>" +
-                '<td class="sizecell">' + esc(s.size) + "</td>" +
-                '<td class="num">' + euro(s.shop_price) + "</td>" +
-                '<td class="num">' + (s.will_be > 0 ? euro(s.will_be) : "—") + "</td>" +
-                '<td class="num">' + apDiff(s.shop_price, s.will_be) + "</td>" +
-                '<td class="note-cell fill hide">' + apNote(s) + "</td>" +
-              "</tr>"
-            ).join("") +
-            "</tbody></table></div>"
-          : "") +
-      "</div>"
-    );
-  }
-
-  function apStatus() {
-    const box = $("ap-status");
-
-    box.className = "ap-status " + (ap.live ? "live" : "test");
-
-    // Free plan: the whole catalogue as a preview, at most free_limit products live.
-    if (ap.plan && !ap.plan.subscribed) {
-      const left = Math.max(ap.plan.free_limit - ap.live, 0);
-
-      box.textContent =
-        "Preview: these are the prices autopricing would set for your whole catalogue. Nothing changes in your shop. " +
-        "You can put " + ap.plan.free_limit + " products live for free (" + left + " left). " +
-        "For your whole catalogue, see the plans in the Pricing tab.";
-      return;
-    }
-
-    box.textContent = ap.live
-      ? ap.live + (ap.live === 1 ? " product is" : " products are") + " live: their prices are kept up to date in your shop every six hours. Everything else is in test mode and is not touched."
-      : "Test mode: nothing changes in your shop. Look through the prices, tick the products you want and press Go live.";
-  }
-
-  function apPicked() {
-    const n = ap.selected.size;
-
-    $("ap-go-live").disabled = !n;
-    $("ap-to-test").disabled = !n;
-    $("ap-selected").textContent = n ? n + (n === 1 ? " product" : " products") + " selected" : "Tick products to put them live, or back in test mode.";
-  }
-
-  function drawAp() {
-    $("count-ap").textContent = ap.total ? ap.total + (ap.total === 1 ? " product" : " products") : "";
-    $("n-autopricing").textContent = ap.live ? ap.live + " live" : "";
-
-    $("rows-ap").innerHTML = ap.items.length
-      ? ap.items.map(apCard).join("") +
-        (ap.total > ap.items.length
-          ? '<div class="more"><button class="btn" type="button" data-more="ap">Show more (' + (ap.total - ap.items.length) + " to go)</button></div>"
-          : "")
-      : '<p class="empty">' + ($("search-ap").value.trim() || $("ap-live").value ? "Nothing matches that." : "Your prices appear here after the first autopricing run.") + "</p>";
-
-    apStatus();
-    apPicked();
-  }
-
-  async function loadAp(more = false) {
-    const query = new URLSearchParams({ limit: 40, offset: more ? ap.items.length : 0 });
-    const search = $("search-ap").value.trim();
-
-    if (search) query.set("search", search);
-    if ($("ap-live").value) query.set("live", $("ap-live").value);
-
-    try {
-      const answer = await api("/api/autopricing/preview?" + query);
-
-      ap.total = Number(answer.total) || 0;
-      ap.live = Number(answer.live) || 0;
-      ap.items = more ? ap.items.concat(answer.items || []) : (answer.items || []);
-
-      drawAp();
-    } catch (err) {
-      $("rows-ap").innerHTML = problemHtml(err);
-    }
-  }
-
-  function drawBands() {
-    $("ap-bands").innerHTML = ap.bands.map((b, i) =>
-      "<tr>" +
-        '<td><input class="input amount" type="number" min="0" step="1" data-band="' + i + '" data-field="from" value="' + esc(b.from) + '"' + (i === 0 ? " readonly" : "") + "></td>" +
-        '<td><input class="input amount" type="number" min="0" step="0.5" data-band="' + i + '" data-field="margin" value="' + esc(b.margin) + '"></td>' +
-        "<td>" + (i === 0 ? "" : '<button class="btn danger" type="button" data-remove="' + i + '">Remove</button>') + "</td>" +
-      "</tr>"
-    ).join("");
-  }
-
-  $("ap-bands").addEventListener("input", (event) => {
-    const input = event.target.closest("[data-band]");
-    if (input) ap.bands[Number(input.dataset.band)][input.dataset.field] = input.value;
-  });
-
-  $("ap-bands").addEventListener("click", (event) => {
-    const remove = event.target.closest("[data-remove]");
-    if (!remove) return;
-    ap.bands.splice(Number(remove.dataset.remove), 1);
-    drawBands();
-  });
-
-  $("ap-add-band").addEventListener("click", () => {
-    const last = ap.bands[ap.bands.length - 1];
-    ap.bands.push({ from: last ? Number(last.from) + 100 : 0, margin: last ? Number(last.margin) : 50 });
-    drawBands();
-  });
-
-  $("ap-save").addEventListener("click", async (event) => {
-    const button = event.currentTarget;
-    button.disabled = true;
-
-    try {
-      const answer = await api("/api/autopricing/margins", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ bands: ap.bands.map((b) => ({ from: Number(b.from), margin: Number(b.margin) })) })
-      });
-
-      ap.bands = answer.bands;
-      drawBands();
-      say("Margins saved. The prices below follow your new margins.");
-      await loadAp();
-    } catch (err) {
-      say(err.message === "LOGIN" ? "Please log in again." : err.message);
-    } finally {
-      button.disabled = false;
-    }
-  });
-
-  async function apKeep(button) {
-    button.disabled = true;
-
-    try {
-      await api("/api/listings/price", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id: Number(button.dataset.id), mode: button.dataset.keep })
-      });
-
-      say(button.dataset.keep === "own" ? "This size keeps your price." : "This size follows autopricing again.");
-      await loadAp();
-    } catch (err) {
-      say(err.message === "LOGIN" ? "Please log in again." : err.message);
-      button.disabled = false;
-    }
-  }
-
-  async function apSetLive(live, button) {
-    const skus = [...ap.selected];
-    if (!skus.length) return;
-
-    if (live && !confirm("Put " + skus.length + (skus.length === 1 ? " product" : " products") + " live? From the next autopricing run their prices in your shop are set by autopricing.")) return;
-
-    button.disabled = true;
-
-    try {
-      await api("/api/autopricing/live", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ skus, live })
-      });
-
-      ap.selected.clear();
-      say(live ? "Live. Prices reach your shop on the next autopricing run, within a few hours." : "Back in test mode. Their prices in your shop stay as they are now.");
-      await loadAp();
-    } catch (err) {
-      say(err.message === "LOGIN" ? "Please log in again." : err.message);
-      button.disabled = false;
-    }
-  }
-
-  $("ap-all-shown").addEventListener("change", (event) => {
-    for (const item of ap.items) {
-      if (event.target.checked) ap.selected.add(item.sku); else ap.selected.delete(item.sku);
-    }
-    drawAp();
-    apPicked();
-  });
-
+  // Subscribers: the whole catalogue (or what the search shows) on or off autopricing at once.
   async function apSetAll(live, button) {
-    const search = $("search-ap").value.trim();
+    const search = $("search-mine").value.trim();
     const what = search ? 'every product matching "' + search + '"' : "every product in your catalogue";
-
-    if (!confirm((live ? "Put " + what + " live? From the next autopricing run their prices in your shop are set by autopricing, except sizes on Keep my price or a Custom Price."
-      : "Put " + what + " back in test mode? Their prices in your shop stay as they are now."))) return;
+    if (!confirm(live
+      ? "Put " + what + " on autopricing? From the next run, within six hours, their prices in your shop follow the market plus your margins. Sizes switched off keep their price."
+      : "Take " + what + " off autopricing? Their prices in your shop stay as they are now.")) return;
 
     button.disabled = true;
-
     try {
       const answer = await api("/api/autopricing/live", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ all: true, live, search })
       });
-
-      ap.selected.clear();
-      say((answer.changed || 0) + (answer.changed === 1 ? " product" : " products") + (live ? " live." : " back in test mode."));
-      await loadAp();
+      say((answer.changed || 0) + (answer.changed === 1 ? " product" : " products") + (live ? " on autopricing." : " off autopricing."));
+      await loadMine();
     } catch (err) {
       say(err.message === "LOGIN" ? "Please log in again." : err.message);
     } finally {
@@ -2253,109 +2031,9 @@
     }
   }
 
-  $("ap-all-live").addEventListener("click", (event) => apSetAll(true, event.currentTarget));
-  $("ap-all-test").addEventListener("click", (event) => apSetAll(false, event.currentTarget));
+  $("mine-ap-all").addEventListener("click", (event) => apSetAll(true, event.currentTarget));
+  $("mine-ap-none").addEventListener("click", (event) => apSetAll(false, event.currentTarget));
 
-  $("ap-go-live").addEventListener("click", (event) => apSetLive(true, event.currentTarget));
-  $("ap-to-test").addEventListener("click", (event) => apSetLive(false, event.currentTarget));
-
-  $("rows-ap").addEventListener("click", (event) => {
-    if (event.target.closest('[data-more="ap"]')) return loadAp(true);
-
-    const keep = event.target.closest("[data-keep]");
-    if (keep) return apKeep(keep);
-
-    const card = event.target.closest("[data-ap]");
-    if (!card) return;
-
-    const sku = card.dataset.ap;
-
-    if (event.target.closest("[data-pick]")) {
-      if (event.target.checked) ap.selected.add(sku); else ap.selected.delete(sku);
-      return apPicked();
-    }
-
-    if (event.target.closest("[data-toggle]")) {
-      if (ap.open.has(sku)) ap.open.delete(sku); else ap.open.add(sku);
-      drawAp();
-    }
-  });
-
-  $("search-ap").addEventListener("input", () => {
-    clearTimeout(timer);
-    timer = setTimeout(() => loadAp(), 250);
-  });
-  $("ap-live").addEventListener("change", () => loadAp());
-
-  // The Autopricing tab only for a store that takes autopricing.
-  api("/api/autopricing").then((answer) => {
-    if (!answer.enabled) return;
-
-    ap.plan = { subscribed: answer.subscribed !== false, free_limit: Number(answer.free_limit) || 10 };
-
-    // Free plan: everything live at once is the subscription, so those buttons and their note go.
-    if (!ap.plan.subscribed) {
-      $("ap-all-bar").style.display = "none";
-      $("ap-first-note").textContent = "Open a product to see its price per size next to your current price. " +
-        "Tick up to " + ap.plan.free_limit + " products and press Go live to have autopricing keep them up to date; " +
-        "sizes on Keep my price or a Custom Price are never changed.";
-    }
-
-    // Just switched on: the first run still has to make the margins and prices.
-    if (answer.preparing) {
-      $("tab-btn-autopricing").hidden = false;
-      restoreTab();
-      ap.loaded = true;
-      $("ap-status").className = "ap-status test";
-      $("ap-status").textContent = answer.message;
-      // style, not hidden: .tools and .bulkbar set their own display.
-      for (const el of document.querySelectorAll("#ap-margins, #rows-ap, #tab-autopricing > .tools, #tab-autopricing > .bulkbar")) el.style.display = "none";
-      return;
-    }
-
-    ap.bands = answer.bands || [];
-    drawBands();
-    apEnding(answer.price_ending);
-    // Margins and price ending live in the Pricing tab now; this tab is the preview and going live.
-    $("ap-margins").style.display = "none";
-    $("tab-btn-autopricing").hidden = false;
-      restoreTab();
-  }).catch(() => {});
-
-  // An ending set in Merchants that is not in the list still shows as itself.
-  function apEnding(value) {
-    const select = $("ap-ending");
-    const wanted = String(Number(value) || 0);
-
-    if (![...select.options].some((o) => o.value === wanted)) {
-      select.add(new Option("Ends in " + wanted, wanted));
-    }
-
-    select.value = wanted;
-    select.dataset.saved = wanted;
-  }
-
-  $("ap-ending").addEventListener("change", async (event) => {
-    const select = event.currentTarget;
-    select.disabled = true;
-
-    try {
-      const answer = await api("/api/autopricing/price-ending", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ending: Number(select.value) })
-      });
-
-      apEnding(answer.price_ending);
-      say("Saved. The prices below and every price we set in your shop now end this way.");
-      await loadAp();
-    } catch (err) {
-      select.value = select.dataset.saved || "0";
-      say(err.message === "LOGIN" ? "Please log in again." : err.message);
-    } finally {
-      select.disabled = false;
-    }
-  });
   /* ------------------------------------------------------------ pricing */
 
   /*
@@ -2435,7 +2113,7 @@
     const limit = Number(info.free_limit) || 10;
     $("pr-free").innerHTML = info.subscribed
       ? `<div style="font-size: 13px"><strong>Autopricing is on for your whole catalogue.</strong></div>
-         <p class="pr-state">Every product you put on autopricing counts, with no limit. The Autopricing tab shows what your prices become before they go live.</p>`
+         <p class="pr-state">Every product you put on autopricing counts, with no limit. My products shows what autopricing would charge for every product before you turn it on.</p>`
       : info.free
         ? `<div style="font-size: 13px">${used} of ${limit} free products used</div>
            <div class="pr-meter"><span style="width: ${Math.min(used / limit, 1) * 100}%"></span></div>

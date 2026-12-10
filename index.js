@@ -15,6 +15,7 @@ import { createSavedFilters } from "./admin/adminFilters.js";
 import { suggestedItems } from "./shelfSuggested.js";
 import { cachedRead, categoryOf, createStockCache, normSku, query, sizePrices, summarise, trendingSkus } from "./catalogueAdd.js";
 import { allSizes, pageBands } from "./catalogueSizes.js";
+import { normalizeSize } from "./vendor/sizes.js";
 import { modelFor } from "./vendor/models.js";
 import { STORE_MARGINS, readStoreMargins, sellingPriceFor } from "./vendor/storePricing.js";
 import { startBands } from "./vendor/storeMargins.js";
@@ -2200,6 +2201,18 @@ app.get("/api/catalogue/mine", async (req, res) => {
     const page = answer || { total: 0, active: 0, items: [] };
     page.items = await withPriceModes(merchantId, page.items || [], flags);
 
+    // "Autopricing from": the lowest price autopricing sets, next to the shop's own "from".
+    if (flags.autopricing) {
+      const skus = [...new Set(page.items.map((i) => catalogueSku(i.sku)).filter(Boolean))];
+      const prices = await autopricingPricesFor(merchantId, skus).catch(() => null);
+      flags.autopricing_ready = Boolean(prices);
+      for (const item of page.items) {
+        const sizes = prices?.get(catalogueSku(item.sku));
+        const set = sizes ? [...sizes.values()].filter((v) => v > 0) : [];
+        item.autopricing_from = set.length ? Math.min(...set) : null;
+      }
+    }
+
     res.json({ ok: true, ...flags, ...page });
   } catch (err) {
     console.error("Failed to read the catalogue:", err);
@@ -2878,7 +2891,12 @@ app.get("/api/catalogue/product", async (req, res) => {
     for (const row of active) sizeCount.set(asText(row.size).trim(), (sizeCount.get(asText(row.size).trim()) || 0) + 1);
     const doubled = [...sizeCount.values()].some((n) => n > 1);
 
-    const [fields, ourStock] = await Promise.all([pricingFieldsFor(merchantId), catalogueStock().catch(() => [])]);
+    const [fields, ourStock, autoprices] = await Promise.all([
+      pricingFieldsFor(merchantId),
+      catalogueStock().catch(() => []),
+      sku ? autopricingPricesFor(merchantId, [sku]).catch(() => null) : null
+    ]);
+    const autoOf = autoprices?.get(sku) || null;
     const product = sku ? ourStock.find((p) => p.sku === sku) : null;
     const lojiqOf = new Map((product?.sizes || []).map((s) => [s.size, sizePrices(s, fields).lojiq]));
     const deliveryOf = new Map((product?.sizes || []).map((s) => [s.size, s.fast ? "48h" : "3-5 days"]));
@@ -2912,7 +2930,9 @@ app.get("/api/catalogue/product", async (req, res) => {
           our_price: row.shopify_price === null ? null : Number(row.shopify_price),
           custom_price: row.custom_price === null ? null : Number(row.custom_price),
           mode: asText(row.price_mode) || "auto",
-          our_stock: held.get(asText(row.size).trim()) || 0
+          our_stock: held.get(asText(row.size).trim()) || 0,
+          // What autopricing sets for this size; undefined when the store has no autopricing.
+          autopricing: autoOf ? autoOf.get(normalizeSize(row.size)) ?? null : autoprices ? null : undefined
         }))
     });
   } catch (err) {
@@ -3313,6 +3333,38 @@ function bandPrice(basis, bands, ending) {
   const band = [...bands].reverse().find((b) => basis >= b.from) || bands[0];
 
   return upToEnding(basis + band.margin, ending);
+}
+
+/*
+ * What autopricing sets per size of these style codes, for My products: the
+ * same sum as the preview (bandPrice on the basis the sync read), so the list,
+ * the side panel and the run agree. Map sku -> Map(size -> price or null).
+ * null when the store has no autopricing, or it is still being set up.
+ */
+async function autopricingPricesFor(merchantId, skus) {
+  const settings = await autopricingSettings(merchantId);
+  if (!settings || settings.preparing || !skus.length) return null;
+
+  const bands = cleanBands(settings.margin_bands);
+  const ending = priceEndingOf(settings.merchant_fields);
+  const forStore = `merchant_record_id=eq.${encodeURIComponent(merchantId)}`;
+  const prices = new Map();
+
+  for (let i = 0; i < skus.length; i += 100) {
+    const list = skus.slice(i, i + 100).map((s) => `"${String(s).replace(/"/g, "")}"`).join(",");
+    const rows = await readAllRows(
+      `autoprice_listings?select=sku,size,status,basis&${forStore}&sku=in.(${encodeURIComponent(list)})&order=sku.asc,size.asc`
+    ).catch(() => []);
+
+    for (const r of rows) {
+      const sku = catalogueSku(r.sku);
+      if (!prices.has(sku)) prices.set(sku, new Map());
+      const open = r.status === "open" && Number(r.basis) > 0;
+      prices.get(sku).set(normalizeSize(r.size), open ? bandPrice(Number(r.basis), bands, ending) : null);
+    }
+  }
+
+  return prices;
 }
 
 app.get("/api/autopricing", async (req, res) => {
