@@ -253,7 +253,7 @@
   .up { color: var(--amber); }
 
   /* Add products */
-  .filterbox[hidden], .selbar[hidden], .drawer[hidden], .trendnote[hidden], #tab-add [hidden] { display: none !important; }
+  .filterbox[hidden], .selbar[hidden], .drawer[hidden], .trendnote[hidden], #tab-add [hidden], .selbar [hidden] { display: none !important; }
   .segbox { display: inline-flex; gap: 2px; padding: 3px; border-radius: 10px; background: var(--panel); border: 1px solid var(--border); }
   .seg { height: 28px; padding: 0 12px; border-radius: 7px; border: 0; background: transparent; color: var(--muted); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
   .seg[aria-pressed="true"] { background: var(--border); color: var(--text); }
@@ -502,6 +502,7 @@
     <div class="selbar" id="mine-selbar" hidden>
       <strong id="mine-sel-label"></strong>
       <button class="btn" type="button" id="mine-clear">Deselect</button>
+      <button class="btn primary" type="button" id="mine-activate" hidden>Set active</button>
       <select class="select" id="mine-setmode" aria-label="Set pricing"></select>
       <button class="btn" type="button" id="mine-unlink">Remove Lojiq Stock</button>
       <button class="btn danger" type="button" id="mine-draft">Set to draft</button>
@@ -817,6 +818,9 @@
     if (!n) return;
 
     $("mine-sel-label").textContent = n + (n === 1 ? " product" : " products") + " selected";
+    const drafts = [...mine.sel.values()].filter((i) => i.status !== "active").length;
+    $("mine-activate").hidden = !drafts;
+    $("mine-activate").textContent = "Set active" + (drafts && drafts < n ? " (" + drafts + " drafts)" : "");
     $("mine-setmode").hidden = modeChoices().length < 2;
     $("mine-setmode").innerHTML = '<option value="">Set pricing…</option>' +
       modeChoices().map((m) => '<option value="' + m + '">' + MODE_LABEL[m] + "</option>").join("");
@@ -872,6 +876,13 @@
   }
 
   function mineActions(item) {
+    // A draft can go live again from here, without Shopify.
+    const activate = item.status === "active" ? "" :
+      '<div class="dactions"><span class="hint">This product is a draft: it is not on your site.</span><button class="btn primary" type="button" data-activate>Set active</button></div>';
+    return activate + mineChoiceActions(item);
+  }
+
+  function mineChoiceActions(item) {
     if (!item.sku) return "";
     if (item.choice === "unlinked" || item.choice === "deactivated") {
       return '<div class="dactions"><span class="hint">' +
@@ -1858,6 +1869,11 @@
       return applyToPicked("auto");
     }
 
+    if (event.target.closest("[data-activate]")) {
+      if (await activateProducts([item], event.target.closest("[data-activate]"))) { drawMine(); paintMineDrawer(); }
+      return;
+    }
+
     const apmode = event.target.closest("[data-apmode]");
     if (apmode) {
       if (await setAutopricing([item], apmode.dataset.apmode === "on", apmode)) { drawMine(); openMine(mine.open); }
@@ -1919,6 +1935,39 @@
   });
 
   $("mine-clear").addEventListener("click", () => { mine.sel.clear(); drawMine(); });
+
+  // Drafts to active in the store's Shopify (/api/catalogue/activate), at most 100 per call.
+  async function activateProducts(items, button) {
+    const drafts = items.filter((i) => i.status !== "active");
+    if (!drafts.length) return false;
+    if (button) button.disabled = true;
+    let done = 0, failed = 0;
+    try {
+      for (let i = 0; i < drafts.length; i += 100) {
+        const chunk = drafts.slice(i, i + 100);
+        const answer = await api("/api/catalogue/activate", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ product_ids: chunk.map((d) => String(d.shopify_product_id)) })
+        });
+        const ok = new Set(answer.activated || []);
+        for (const d of chunk) if (ok.has(String(d.shopify_product_id))) d.status = "active";
+        done += ok.size;
+        failed += (answer.failed || []).length;
+      }
+      say(done + (done === 1 ? " product is" : " products are") + " active on your site now." + (failed ? " " + failed + " could not be set active; try again or check them in Shopify." : ""));
+      return true;
+    } catch (err) {
+      say(err.message === "LOGIN" ? "Please log in again first." : err.message);
+      return false;
+    } finally {
+      if (button) button.disabled = false;
+    }
+  }
+
+  $("mine-activate").addEventListener("click", async (event) => {
+    if (await activateProducts([...mine.sel.values()], event.currentTarget)) { mine.sel.clear(); drawMine(); }
+  });
 
   $("mine-setmode").addEventListener("change", async (event) => {
     const mode = event.target.value;

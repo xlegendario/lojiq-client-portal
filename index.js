@@ -2781,6 +2781,61 @@ app.get("/api/catalogue/add/sizes", async (req, res) => {
  * Add many products at once. The same choice as /api/catalogue/choose with
  * "add", written in one go; the consignment push carries it out.
  */
+/*
+ * Draft products back to active in the store's Shopify, from My products
+ * (Dario, 10-12-2026: a store should not need Shopify to switch its drafts
+ * on). Only the status changes: a product we put on draft with "Set to draft"
+ * stays without Lojiq Stock until the store undoes that itself.
+ */
+app.post("/api/catalogue/activate", express.json({ limit: "20kb" }), async (req, res) => {
+  try {
+    const merchantId = await shelfMerchantId(req, res);
+
+    if (!merchantId) return;
+
+    const ids = [...new Set((Array.isArray(req.body?.product_ids) ? req.body.product_ids : []).map(asText).filter((id) => /^\d+$/.test(id)))];
+
+    if (!ids.length) return res.status(400).json({ error: "Which products?" });
+    if (ids.length > 100) return res.status(400).json({ error: "At most 100 products at a time." });
+
+    const forStore = `merchant_record_id=eq.${encodeURIComponent(merchantId)}`;
+    const list = encodeURIComponent(ids.map((id) => `"${id}"`).join(","));
+    const known = await supabaseCall(`store_catalogue_products?select=shopify_product_id&${forStore}&shopify_product_id=in.(${list})`);
+    const mine = ids.filter((id) => (known || []).some((r) => asText(r.shopify_product_id) === id));
+
+    if (!mine.length) return res.status(404).json({ error: "These products are not in your catalogue." });
+
+    const fields = await merchantFieldsFor(merchantId);
+    const done = [];
+    const failed = [];
+
+    for (const id of mine) {
+      const data = await shopifyRead(fields,
+        `mutation($product: ProductUpdateInput!) { productUpdate(product: $product) { product { id status } userErrors { message } } }`,
+        { product: { id: `gid://shopify/Product/${id}`, status: "ACTIVE" } });
+      const result = data?.productUpdate;
+
+      if (result?.product?.status === "ACTIVE") done.push(id);
+      else failed.push({ id, error: result?.userErrors?.[0]?.message || "Shopify did not accept it" });
+    }
+
+    if (done.length) {
+      const doneList = encodeURIComponent(done.map((id) => `"${id}"`).join(","));
+      await supabaseCall(`store_catalogue_products?${forStore}&shopify_product_id=in.(${doneList})`, {
+        method: "PATCH",
+        headers: { Prefer: "return=minimal" },
+        body: JSON.stringify({ status: "active", updated_at: new Date().toISOString() })
+      });
+      catalogueCache.delete(merchantId);
+    }
+
+    res.status(done.length ? 200 : 502).json({ ok: done.length > 0, activated: done, failed, error: done.length ? undefined : failed[0]?.error });
+  } catch (err) {
+    console.error("Failed to activate products:", err);
+    res.status(500).json({ error: "Could not set the products active", details: err.message });
+  }
+});
+
 app.post("/api/catalogue/choose-many", express.json({ limit: "100kb" }), async (req, res) => {
   try {
     const merchantId = await shelfMerchantId(req, res);
