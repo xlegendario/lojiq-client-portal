@@ -1271,7 +1271,7 @@ export function createReturns({ db, airtable, rompslomp = null, purchases = null
    */
   async function announce(input = {}) {
     const source = text(input.source);
-    if (!["woovin", "bol", "manual"].includes(source)) throw new ReturnsError("Unknown source.", 400);
+    if (!["woovin", "bol", "nordic", "manual"].includes(source)) throw new ReturnsError("Unknown source.", 400);
 
     const externalId = text(input.external_return_id) || null;
     if (externalId) {
@@ -1326,7 +1326,7 @@ export function createReturns({ db, airtable, rompslomp = null, purchases = null
       : Boolean(input.shipped);
 
     const orderId = orderLabel(order);
-    const label = source === "woovin" ? "Woovin" : source === "bol" ? "bol" : "Hand";
+    const label = source === "woovin" ? "Woovin" : source === "bol" ? "bol" : source === "nordic" ? "Nordic Sneakers" : "Hand";
 
     // A sale that ended before any pair was on it leaves nothing to decide.
     if (!shipped && !unit) return { return: null, created: false, skipped: `${orderId} had no pair yet.` };
