@@ -5993,6 +5993,29 @@ app.post("/api/consignment/request-label", async (req, res) => {
   }
 });
 
+/*
+ * NEW - the store opened a label: these pairs count as packed, the same as
+ * on the Kickz Caviar dashboard (Ready to Ship: Unpacked / Packed).
+ */
+app.post("/api/consignment/label-printed", async (req, res) => {
+  try {
+    const buyer = await consignorFor(req, res);
+    if (!buyer) return;
+
+    const unitIds = (Array.isArray(req.body?.unit_ids) ? req.body.unit_ids : []).map(asText).filter(Boolean);
+
+    res.json(
+      await kickzPost("/api/dashboard/label-printed", {
+        seller_record_id: buyer.record_id,
+        unit_ids: unitIds
+      })
+    );
+  } catch (err) {
+    console.error("Consignment label-printed failed:", err.message);
+    res.status(err.status || 500).json({ error: err.message || "Failed to mark printed" });
+  }
+});
+
 async function consignmentPassthrough(req, res, { path, method = "POST", body }) {
   try {
     const buyer = await consignorFor(req, res);

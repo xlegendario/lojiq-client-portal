@@ -3836,7 +3836,7 @@ async function loadConsignmentCounts() {
   }
 }
 
-async function consignmentRequestLabel(memberWtbRecordId, orderRecordId) {
+async function consignmentRequestLabel(memberWtbRecordId, orderRecordId, toBatch = false) {
   const store = JSON.parse(localStorage.getItem("lojiq_merchant") || "null");
   if (!store?.id) return;
 
@@ -3858,7 +3858,9 @@ async function consignmentRequestLabel(memberWtbRecordId, orderRecordId) {
       return;
     }
 
-    await showAlert("Requested. The label follows in your channel.");
+    await showAlert(toBatch
+      ? "Added to your inbound batch. This pair goes to our warehouse first, together with your other batch pairs."
+      : "Requested. The label follows in your channel.");
     window.location.reload();
   } catch (err) {
     await showAlert("Could not reach the server. Try again.");
@@ -5076,9 +5078,13 @@ function amountForButton(rawValue) {
 
         return `
           <div class="action-row">
-            ${canRequestLabel ? `
-            <button class="action-btn green" type="button" onclick="consignmentRequestLabel('${mwtb}', '${ord}')">
-              REQUEST LABEL
+            ${order.in_batch ? `
+            <button class="action-btn" type="button" disabled title="Waiting in your inbound batch">
+              📦 IN BATCH
+            </button>
+            ` : canRequestLabel ? `
+            <button class="action-btn green" type="button" onclick="consignmentRequestLabel('${mwtb}', '${ord}', ${order.add_to_batch ? "true" : "false"})">
+              ${order.add_to_batch ? "+ ADD TO BATCH" : "REQUEST LABEL"}
             </button>
             ` : ""}
             ${order.discord_url
@@ -5097,7 +5103,10 @@ function amountForButton(rawValue) {
         const links = [];
 
         if (order.label_url) {
-          links.push(`<a class="action-btn blue" href="${escapeHtml(order.label_url)}" target="_blank" rel="noopener" download>DOWNLOAD LABEL</a>`);
+          const printed = currentView === "consignment_ready_to_ship"
+            ? ` onclick="consignmentLabelPrinted('${escapeHtml(readyUnitIds(order).join(","))}')"`
+            : "";
+          links.push(`<a class="action-btn blue" href="${escapeHtml(order.label_url)}" target="_blank" rel="noopener" download${printed}>DOWNLOAD LABEL</a>`);
         }
 
         if (order.tracking_url) {
@@ -5629,7 +5638,85 @@ function amountForButton(rawValue) {
       return currentView === "offers" || currentView === "consignment_offers";
     }
 
+    /*
+     * NEW - Ready to Ship: Unpacked / Packed, as on the Kickz Caviar
+     * dashboard. Opening a label moves the pair to Packed; a parcel of
+     * several pairs is packed when all of them are.
+     */
+    let readyAllOrders = [];
+    let readyPackedFilter = "unpacked";
+
+    function readyRowPacked(order) {
+      return Array.isArray(order.parcel_items) && order.parcel_items.length > 1
+        ? order.parcel_items.every((pair) => pair.packed)
+        : !!order.packed;
+    }
+
+    function readyUnitIds(order) {
+      return Array.isArray(order.parcel_items) && order.parcel_items.length > 1
+        ? order.parcel_items.map((pair) => pair.id).filter(Boolean)
+        : [order.id].filter(Boolean);
+    }
+
+    function readyFiltered() {
+      return readyAllOrders.filter((order) => readyRowPacked(order) === (readyPackedFilter === "packed"));
+    }
+
+    function readyRerender() {
+      currentOrders = readyFiltered();
+      tableCount.textContent = `${currentOrders.length} Items`;
+      currentViewStat.textContent = currentOrders.length;
+      renderOrders(currentOrders);
+      renderPillRow(currentOrders.length);
+    }
+
+    function consignmentLabelPrinted(ids) {
+      const unitIds = String(ids || "").split(",").filter(Boolean);
+      const store = JSON.parse(localStorage.getItem("lojiq_merchant") || "null");
+      if (!unitIds.length || !store?.id) return;
+
+      fetch("/api/consignment/label-printed", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ merchant_id: store.id, unit_ids: unitIds })
+      }).catch(() => {});
+
+      for (const order of readyAllOrders) {
+        if (unitIds.includes(order.id)) order.packed = true;
+        for (const pair of order.parcel_items || []) {
+          if (unitIds.includes(pair.id)) pair.packed = true;
+        }
+      }
+
+      if (currentView === "consignment_ready_to_ship") setTimeout(readyRerender, 300);
+    }
+
+    // Called from an inline onclick, so it has to be reachable from there.
+    window.consignmentLabelPrinted = consignmentLabelPrinted;
+
     function renderPillRow(count) {
+      if (currentView === "consignment_ready_to_ship") {
+        const packed = readyAllOrders.filter(readyRowPacked).length;
+        const counts = { unpacked: readyAllOrders.length - packed, packed };
+
+        pillRow.classList.remove("hidden");
+        pillRow.innerHTML = ["unpacked", "packed"].map((key) => `
+          <button class="pill-btn ${key === readyPackedFilter ? "active" : ""}" type="button" data-ready-filter="${key}">
+            <span>${key === "packed" ? "Packed" : "Unpacked"}</span>
+            <span class="pill-count">${counts[key]}</span>
+          </button>
+        `).join("");
+
+        pillRow.querySelectorAll("[data-ready-filter]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            if (btn.dataset.readyFilter === readyPackedFilter) return;
+            readyPackedFilter = btn.dataset.readyFilter;
+            readyRerender();
+          });
+        });
+        return;
+      }
+
       if (!viewHasOfferPills()) {
         pillRow.classList.add("hidden");
         pillRow.innerHTML = "";
@@ -5796,7 +5883,9 @@ function amountForButton(rawValue) {
           order_id: item.order_id,
           payout: item.payout,
           vat_type: item.vat_type,
-          date: item.date
+          date: item.date,
+          id: item.id,
+          packed: !!item.packed
         });
       }
 
@@ -6186,6 +6275,12 @@ function amountForButton(rawValue) {
         currentOrders = reset
           ? incoming
           : [...currentOrders, ...incoming];
+
+        // NEW - Ready to Ship in two: Unpacked and Packed.
+        if (currentView === "consignment_ready_to_ship") {
+          readyAllOrders = currentOrders;
+          currentOrders = readyFiltered();
+        }
     
         // FIXED — this copied the SIDEBAR badge, which is loaded separately.
         // Render before those counts arrive and the badge still reads "0" —
