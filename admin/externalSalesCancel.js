@@ -119,6 +119,23 @@ export function conditionWith(note, existing) {
  * is written: the money left, whether the books have to be redone, and what
  * has to go back to the buyer.
  */
+/*
+ * Credits a cancel made before it stopped halfway (EXTD-000189, 12-12-2026:
+ * the books went through, the pairs were refused by the database). A credit
+ * is left over when nothing came after it: no pair was cancelled and no
+ * invoice was written since. Trying again uses these instead of finding
+ * nothing open, which would have left the rest of the deal uninvoiced.
+ */
+export function leftOverCredits({ pairs = [], invoices = [] }) {
+  const time = (value) => (value ? Date.parse(value) || 0 : 0);
+  const after = Math.max(
+    0,
+    ...pairs.map((pair) => time(pair.cancelled_at)),
+    ...invoices.filter((i) => i.kind === "sale").map((i) => time(i.created_at))
+  );
+  return invoices.filter((i) => i.kind === "credit" && i.credits_invoice_id && time(i.created_at) > after);
+}
+
 export function cancelPlan({ sale, pairs, pairIds, invoices = [] }) {
   const live = pairs.filter((pair) => !pair.cancelled_at);
   const chosen = live.filter((pair) => pairIds.includes(pair.id));
@@ -148,6 +165,7 @@ export function cancelPlan({ sale, pairs, pairIds, invoices = [] }) {
     : 0;
 
   const openInvoices = invoices.filter((i) => i.kind === "sale" && !invoices.some((c) => c.credits_invoice_id === i.id));
+  const leftOver = leftOverCredits({ pairs, invoices });
   const paid = whatCameIn(sale);
   const refund = round2(Math.max(0, paid - round2(sale.refunded_amount) - newTotal));
 
@@ -160,7 +178,9 @@ export function cancelPlan({ sale, pairs, pairIds, invoices = [] }) {
     new_total: newTotal,
     // Everything invoiced is credited; what is left is invoiced again.
     credits: openInvoices.map((i) => i.invoice_number || i.rompslomp_invoice_id),
-    reinvoice: Boolean(openInvoices.length && remaining.length),
+    // Credits an earlier try already made, picked up instead of made again.
+    resumed: leftOver.map((c) => c.invoice_number || c.rompslomp_invoice_id),
+    reinvoice: Boolean((openInvoices.length || leftOver.length) && remaining.length),
     refund,
     ends_deal: !remaining.length
   };
@@ -725,6 +745,13 @@ export function createExternalSalesCancel({ db, airtable, invoicing, purchases =
       creditNotes.push(out.credit);
       credited.push({ route: invoice.vat_route, credit: out.credit, of: out.of, amount: round2(invoice.amount_incl_vat), journaled: Boolean(invoice.journal_entry_id) });
       log.push(`${out.credit} credits ${out.of}`);
+    }
+
+    for (const credit of leftOverCredits({ pairs, invoices })) {
+      const of = invoices.find((i) => i.id === credit.credits_invoice_id) || {};
+      creditNotes.push(credit.invoice_number);
+      credited.push({ route: credit.vat_route || of.vat_route, credit: credit.invoice_number, of: of.invoice_number, amount: round2(of.amount_incl_vat), journaled: Boolean(of.journal_entry_id) });
+      log.push(`${credit.invoice_number} credits ${of.invoice_number} (made by the earlier try)`);
     }
 
     // 2. The pairs come off the deal, and the money with them.

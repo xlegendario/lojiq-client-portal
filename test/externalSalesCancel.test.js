@@ -699,3 +699,29 @@ test("changing the invoice puts the new price on the unit too, without VAT on a 
   assert.equal(price("recA"), 175, "211.75 incl. 21% VAT is 175 on the unit");
   assert.equal(price("recB"), 160, "margin goods keep the gross price");
 });
+
+test("a cancel that stopped after the credit picks that credit up when tried again", async () => {
+  // EXTD-000189: the credit went through, the pairs were refused. Nothing is
+  // open any more, but the rest of the deal still needs its invoice.
+  const invoices = [
+    { ...INVOICES[0], created_at: "2026-09-20T12:00:00Z" },
+    { id: "c1", kind: "credit", invoice_number: "KC202609-2101", vat_route: "Margin", credits_invoice_id: "i1", created_at: "2026-09-24T09:00:00Z" }
+  ];
+  const { db, calls, cancel } = fakes({ invoices });
+
+  const out = await cancel.cancelPairs(S1, { pair_ids: [P1], outcome: "send_back" });
+
+  // No second credit, but the rest is invoiced again.
+  assert.deepEqual(calls, [["invoice", S1]]);
+  assert.ok(out.log.some((line) => /KC202609-2101 credits KC202609-2100 \(made by the earlier try\)/.test(line)));
+  assert.equal(db.tables.external_sale_pairs.find((p) => p.id === P1).cancel_outcome, "send_back");
+});
+
+test("a credit with a cancel or an invoice after it is not left over", async () => {
+  const { leftOverCredits } = await import("../admin/externalSalesCancel.js");
+  const credit = { id: "c1", kind: "credit", invoice_number: "C", credits_invoice_id: "i1", created_at: "2026-09-24T09:00:00Z" };
+
+  assert.equal(leftOverCredits({ pairs: PAIRS, invoices: [credit] }).length, 1);
+  assert.equal(leftOverCredits({ pairs: [{ ...PAIRS[0], cancelled_at: "2026-09-24T09:00:01Z" }], invoices: [credit] }).length, 0);
+  assert.equal(leftOverCredits({ pairs: PAIRS, invoices: [credit, { id: "i2", kind: "sale", created_at: "2026-09-24T09:00:02Z" }] }).length, 0);
+});
