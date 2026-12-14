@@ -327,7 +327,7 @@
   .cellprice::-webkit-outer-spin-button, .cellprice::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
   .cellprice:hover { border-color: var(--border); background: var(--panel-2); }
   .cellprice:focus { border-color: var(--primary); background: var(--panel-2); }
-  .cellprice.lojiq { color: var(--primary-soft); }
+  .cellprice.lojiq, .apset { color: var(--primary-soft); }
   .sizebar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; min-height: 42px; padding: 6px 10px; margin: 4px 0 6px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel-2); font-size: 13px; }
   .sizebar.idle { border-color: transparent; background: none; padding-left: 0; color: var(--muted); font-size: 12.5px; }
   .drawer tbody tr { height: 42px; }
@@ -1035,6 +1035,8 @@
 
     const apOn = mode === "autopricing";
     const apShown = mine.flags.autopricing && Array.isArray(sizes) && sizes.some((s) => s.autopricing !== undefined);
+    // The store keeps real pairs on a location of its own (set by us in Merchants).
+    const ownShown = Array.isArray(sizes) && sizes.some((s) => s.own_stock !== undefined);
 
     const head = apBox(item) + (priced
       ? '<div class="dtoggle">' + modeToggle(item, "Lojiq pricing") + "</div>" +
@@ -1054,8 +1056,9 @@
       for (const s of sizes) {
         const v = variantOf(s);
         if (!variants.includes(v)) variants.push(v);
-        const g = groups.get(s.size) || { size: s.size, our_stock: 0, lojiq_price: null, cells: new Map() };
+        const g = groups.get(s.size) || { size: s.size, our_stock: 0, own_stock: 0, lojiq_price: null, cells: new Map() };
         g.our_stock = Math.max(g.our_stock, s.our_stock || 0);
+        g.own_stock = Math.max(g.own_stock, s.own_stock || 0);
         if (s.lojiq_price) g.lojiq_price = s.lojiq_price;
         if (s.delivery) g.delivery = s.delivery;
         g.cells.set(v, s);
@@ -1097,6 +1100,20 @@
         const margin = variant !== "Standard" && g.our_stock > 0 && g.lojiq_price && Number(shown) > 0
           ? "Your margin: " + euro(shown - g.lojiq_price) + " (selling price minus Lojiq price)"
           : "";
+        /*
+          Autopricing: a field only where the store may price the size itself -
+          Auto off, or a pair of its own in stock (Auto stays on and takes the
+          size back once that pair is sold). Elsewhere autopricing sets it, in
+          blue, and nothing can be typed by accident.
+        */
+        if (apOn) {
+          const mayType = s.mode === "own" || (g.own_stock > 0 && s.mode !== "custom");
+          if (mayType) {
+            return '<td class="num vcell"><input class="cellprice" type="number" step="0.01" min="1" data-approw="' + s.id + '" data-was="' + esc(shown ?? "") + '" value="' + esc(shown ?? "") + '"' +
+              (margin ? ' title="' + esc(margin) + '"' : "") + ' aria-label="Selling price ' + esc(s.label || s.size) + '"></td>';
+          }
+          return '<td class="num vcell"><span' + (s.mode === "auto" ? ' class="apset" title="Autopricing sets this price. Switch Auto off to set your own."' : "") + ">" + euro(shown) + "</span></td>";
+        }
         // Always a field, quiet until touched: typing a price makes the size the store's own.
         const price = priced
           ? '<input class="cellprice' + (lojiqOn ? " lojiq" : "") + '" type="number" step="0.01" min="1" data-id="' + s.id + '" data-was="' + esc(shown ?? "") + '" value="' + esc(shown ?? "") + '"' + (margin ? ' title="' + esc(margin) + '"' : "") + ' aria-label="Selling price ' + esc(s.label || s.size) + '">'
@@ -1107,11 +1124,12 @@
       const allPicked = groups.size > 0 && [...groups.keys()].every((k) => mine.pick.has(k));
       table = sizeBar() + "<table><thead><tr>" +
         (priced ? '<th class="pick"><input type="checkbox" data-spickall' + (allPicked ? " checked" : "") + ' aria-label="Select all sizes"></th>' : "") +
-        "<th>Size</th><th>Lojiq Stock</th><th class=\"num\">Lojiq price</th>" + (switches ? '<th class="lsw">' + (apOn ? "Auto" : "Lojiq") + "</th>" : "") +
+        "<th>Size</th>" + (ownShown ? "<th>Your stock</th>" : "") + "<th>Lojiq Stock</th><th class=\"num\">Lojiq price</th>" + (switches ? '<th class="lsw">' + (apOn ? "Auto" : "Lojiq") + "</th>" : "") +
         variants.map((v) => '<th class="num">' + esc(v || (apOn ? "Now in shop" : "Selling price")) + "</th>").join("") +
         (apShown ? '<th class="num">Autopricing</th>' : "") + "</tr></thead><tbody>" +
         [...groups.values()].sort(bySize).map((g) =>
           "<tr>" + pickCell(g) + '<td class="sizecell">' + esc(g.size) + "</td>" +
+          (ownShown ? "<td>" + (g.own_stock ? g.own_stock : '<span class="dim">—</span>') + "</td>" : "") +
           "<td>" + (g.our_stock ? g.our_stock + (g.delivery ? ' <span class="dim">· ' + esc(g.delivery) + "</span>" : "") : '<span class="dim">—</span>') + "</td>" +
           '<td class="num">' + (g.our_stock && g.lojiq_price ? euro(g.lojiq_price) : '<span class="dim">—</span>') + "</td>" +
           (switches
@@ -1125,6 +1143,7 @@
     }
 
     $("drawer-body").innerHTML = picture + head + table +
+      (sizes && sizes.length && apOn && ownShown ? '<p class="note">Blue = autopricing. While you have stock of a size, your own price stays.</p>' : "") +
       (sizes && sizes.length ? '<p class="note">Lojiq price = what you pay Lojiq for the pair. Margin = selling price minus Lojiq price.' +
         (apShown ? " Autopricing = the lowest market price for the pair plus your margins from the Pricing tab." : "") + "</p>" : "") +
       mineActions(item);
@@ -1239,6 +1258,30 @@
       input.checked = !input.checked;
       input.disabled = false;
     }
+  }
+
+  // A size's own price on an autopricing product, straight to Shopify (/api/catalogue/size-price).
+  async function saveApPrice(input) {
+    const price = Math.round(Number(input.value) * 100) / 100;
+    if (price === Number(input.dataset.was)) return;
+    if (!(price > 0)) { say("What should this size cost?"); input.value = input.dataset.was; return; }
+
+    input.disabled = true;
+    try {
+      await api("/api/catalogue/size-price", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: Number(input.dataset.approw), price })
+      });
+      input.dataset.was = String(price);
+      const row = (mine.sizes.get(mine.open) || []).find((s) => String(s.id) === input.dataset.approw);
+      if (row) row.store_price = price;
+      say(row && row.mode === "own" ? "Saved in your shop." : "Saved in your shop. Autopricing takes this size back once your stock of it is sold.");
+    } catch (err) {
+      say(err.message === "LOGIN" ? "Please log in again first." : err.message);
+      input.value = input.dataset.was;
+    }
+    input.disabled = false;
   }
 
   async function saveSizePrice(input) {
@@ -1925,16 +1968,24 @@
     }
     if (event.target.closest("[data-sprice], [data-svariant]")) return;
 
+    const apInput = event.target.closest("input[data-approw]");
+    if (apInput) { saveApPrice(apInput); return; }
+
     const input = event.target.closest("input[data-id]");
     if (input) saveSizePrice(input);
   });
 
   $("drawer-body").addEventListener("keydown", (event) => {
-    if (event.key === "Enter" && event.target.closest("input[data-id]")) event.target.blur();
+    if (event.key === "Enter" && event.target.closest("input[data-id], input[data-approw]")) event.target.blur();
     if (event.key === "Enter" && event.target.closest("[data-sprice]")) document.querySelector("#drawer-body [data-sset]")?.click();
   });
 
   $("mine-clear").addEventListener("click", () => { mine.sel.clear(); drawMine(); });
+
+  // Scrolling over a price field must never change the price.
+  document.addEventListener("wheel", (event) => {
+    if (event.target.matches?.('input[type="number"]') && document.activeElement === event.target) event.target.blur();
+  }, { passive: true });
 
   // Drafts to active in the store's Shopify (/api/catalogue/activate), at most 100 per call.
   async function activateProducts(items, button) {

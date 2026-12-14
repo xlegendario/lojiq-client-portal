@@ -2802,6 +2802,79 @@ app.get("/api/catalogue/add/sizes", async (req, res) => {
  * on). Only the status changes: a product we put on draft with "Set to draft"
  * stays without Lojiq Stock until the store undoes that itself.
  */
+/*
+ * A store's own stock location ("Shopify Own Stock Location ID" in Merchants,
+ * filled in by us at onboarding). Only stores that keep their real pairs on a
+ * location of their own have it; autopricing then leaves a size alone while
+ * the store holds a pair there (livePriceWriter.js in the sync).
+ */
+const OWN_LEVEL = `inventoryItem { inventoryLevel(locationId: $location) { quantities(names: ["available"]) { quantity } } }`;
+const ownStockLocationOf = (fields) => asText(fields?.["Shopify Own Stock Location ID"]).trim().replace(/^gid:\/\/shopify\/Location\//, "");
+const ownLevel = (variant) => Math.max(0, Number(variant?.inventoryItem?.inventoryLevel?.quantities?.[0]?.quantity) || 0);
+
+/*
+ * One size's price on an autopricing product, typed in the side panel and
+ * written to Shopify straight away. Allowed when the size is off Auto (the
+ * store's own price, always) or when the store holds a pair of it on its own
+ * location: Auto stays on, and autopricing takes the size back once that pair
+ * is sold. Anything else is refused, so a price is never changed by accident
+ * on a size autopricing runs (Dario, 14-12-2026).
+ */
+app.post("/api/catalogue/size-price", express.json({ limit: "5kb" }), async (req, res) => {
+  try {
+    const merchantId = await shelfMerchantId(req, res);
+
+    if (!merchantId) return;
+
+    const id = Number(req.body?.id);
+    const price = Math.round(Number(req.body?.price) * 100) / 100;
+
+    if (!Number.isFinite(id)) return res.status(400).json({ error: "Which size?" });
+    if (!(price > 0) || price > 100000) return res.status(400).json({ error: "What should this size cost?" });
+
+    const [row] = await supabaseCall(
+      `store_listings?select=id,shopify_product_id,shopify_variant_id,price_mode&merchant_record_id=eq.${encodeURIComponent(merchantId)}&id=eq.${id}`
+    ) || [];
+
+    if (!row?.shopify_variant_id) return res.status(404).json({ error: "That size is not in your shop." });
+
+    const fields = await merchantFieldsFor(merchantId);
+    const variant = `gid://shopify/ProductVariant/${row.shopify_variant_id}`;
+
+    if (asText(row.price_mode) !== "own") {
+      const location = ownStockLocationOf(fields);
+      const data = location
+        ? await shopifyRead(fields, `query($id: ID!, $location: ID!) { productVariant(id: $id) { ${OWN_LEVEL} } }`,
+          { id: variant, location: `gid://shopify/Location/${location}` })
+        : null;
+
+      if (!(ownLevel(data?.productVariant) > 0)) {
+        return res.status(409).json({ error: "Autopricing sets this size. Switch Auto off for it first to give it your own price." });
+      }
+    }
+
+    const data = await shopifyRead(fields,
+      `mutation($productId: ID!, $variants: [ProductVariantsBulkInput!]!) { productVariantsBulkUpdate(productId: $productId, variants: $variants) { productVariants { id price } userErrors { message } } }`,
+      { productId: `gid://shopify/Product/${row.shopify_product_id}`, variants: [{ id: variant, price: price.toFixed(2) }] });
+    const problem = data?.productVariantsBulkUpdate?.userErrors?.[0]?.message;
+
+    if (problem || !data?.productVariantsBulkUpdate?.productVariants?.length) {
+      return res.status(502).json({ error: problem || "Shopify did not accept the price." });
+    }
+
+    await supabaseCall(`store_listings?id=eq.${id}`, {
+      method: "PATCH",
+      headers: { Prefer: "return=minimal" },
+      body: JSON.stringify({ store_price: price, updated_at: new Date().toISOString() })
+    }).catch(() => null);
+
+    res.json({ ok: true, price });
+  } catch (err) {
+    console.error("Failed to set a size price:", err);
+    res.status(500).json({ error: "Could not save the price", details: err.message });
+  }
+});
+
 app.post("/api/catalogue/activate", express.json({ limit: "20kb" }), async (req, res) => {
   try {
     const merchantId = await shelfMerchantId(req, res);
@@ -3038,9 +3111,15 @@ app.get("/api/catalogue/product", async (req, res) => {
       last week's price is worse than none. Read from this server only.
     */
     const live = new Map();
+    // A store keeping real stock on a location of its own: how many pairs of each size it holds there.
+    const ownLocation = ownStockLocationOf(fields);
     const data = await shopifyRead(fields,
-      `query($id: ID!) { product(id: $id) { variants(first: 250) { nodes { legacyResourceId title price availableForSale } } } }`,
-      { id: `gid://shopify/Product/${productId}` });
+      ownLocation
+        ? `query($id: ID!, $location: ID!) { product(id: $id) { variants(first: 250) { nodes { legacyResourceId title price availableForSale ${OWN_LEVEL} } } } }`
+        : `query($id: ID!) { product(id: $id) { variants(first: 250) { nodes { legacyResourceId title price availableForSale } } } }`,
+      ownLocation
+        ? { id: `gid://shopify/Product/${productId}`, location: `gid://shopify/Location/${ownLocation}` }
+        : { id: `gid://shopify/Product/${productId}` });
     for (const v of data?.product?.variants?.nodes || []) live.set(asText(v.legacyResourceId), v);
 
     res.json({
@@ -3062,6 +3141,8 @@ app.get("/api/catalogue/product", async (req, res) => {
           custom_price: row.custom_price === null ? null : Number(row.custom_price),
           mode: asText(row.price_mode) || "auto",
           our_stock: held.get(asText(row.size).trim()) || 0,
+          // Pairs on the store's own location; undefined when it keeps none there.
+          own_stock: ownLocation ? ownLevel(live.get(asText(row.shopify_variant_id))) : undefined,
           // What autopricing sets for this size; undefined when the store has no autopricing.
           autopricing: autoOf ? autoOf.get(normalizeSize(row.size)) ?? null : autoprices ? null : undefined
         }))
