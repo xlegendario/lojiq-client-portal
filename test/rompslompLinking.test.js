@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { batchIdIn, expenseTotal, indexDocuments, invoiceNumbersIn, namesMatch, parseBankLine, paymentCodesIn, planLinks, sneakerAskOrderNumber, KRUISPOSTEN_PATH, ING_PATH, MOLLIE_PATH } from "../admin/rompslompLinking.js";
-import { choosePick, formErrors, modalBody, parsePaymentRows, parsePickRows, runLinking, searchFor, webAmount } from "../admin/rompslompWeb.js";
+import { choosePick, createRompslompWeb, formErrors, modalBody, parsePaymentRows, parsePickRows, runLinking, searchFor, webAmount } from "../admin/rompslompWeb.js";
 
 const cents = (n) => Math.round(Number(n) * 100);
 const line = (description, ex, vat = 0, qty = 1) => ({ description, price_without_vat: String(ex), vat_amount: String(vat), quantity: String(qty), price_with_vat: String(ex + vat) });
@@ -485,4 +485,26 @@ test("journals: gone from the list is booked, and one kind that keeps failing do
 test("a form Rompslomp opens again tells what is wrong", () => {
   const html = '<h1>Nieuwe boeking</h1><form><select><option>Bank</option></select><div class="help-inline error">Datum ligt in een afgesloten periode</div></form>';
   assert.equal(formErrors(`window.modal.open({"body":${JSON.stringify(html)},"name":"x"})`), "Datum ligt in een afgesloten periode");
+});
+
+test("a journal balances: a loan goes the bank's way, costs the other way", async () => {
+  const FORM = `<form action="/ondernemingen/x/boekingen?payment_id=5"><input name="transfer[date]" value="08/12/2026">
+    <select name="transfer[transfer_lines_attributes][0][account_id]"><option selected="selected" value="1">Activa • Liquide middelen • Kruisposten</option>
+    <option value="2">Passiva • Kortlopende schulden • Lening Mollie Capital</option><option value="3">Kosten • Rente lasten</option></select>
+    <input name="transfer[transfer_lines_attributes][0][amount]" value="489.69"></form>`;
+  let posted;
+  const reply = (body, status = 200, location = "") => ({ status, headers: { get: (h) => (h === "location" ? location : null), getSetCookie: () => [] }, text: async () => body });
+  const fetchImpl = async (url, { method, body }) => {
+    if (url.endsWith("/login")) return method === "POST" ? reply("", 303, "/ondernemingen") : reply('<input name="authenticity_token" value="t">');
+    if (method === "POST") { posted = new URLSearchParams(body); return reply("window.reloadPage()"); }
+    return url.includes("new_from_payment") ? reply(FORM) : reply('<meta name="csrf-token" content="c">');
+  };
+  const web = createRompslompWeb({ email: "a", password: "b", fetchImpl });
+  const signs = async (toName, negative) => {
+    await web.bookToAccount("5", { toName, description: "x", negative });
+    return [0, 1].map((i) => (posted.getAll(`transfer[transfer_lines_attributes][${i}][is_negative]`).includes("true") ? "-" : "+")).join("");
+  };
+  assert.equal(await signs("Lening Mollie Capital", true), "--"); // repaid
+  assert.equal(await signs("Lening Mollie Capital", false), "++"); // the € 20.000 coming in
+  assert.equal(await signs("Rente lasten", true), "-+");
 });

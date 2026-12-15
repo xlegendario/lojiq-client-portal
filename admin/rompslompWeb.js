@@ -224,6 +224,11 @@ export function createRompslompWeb({ email, password, slug = COMPANY_SLUG, fetch
       const bankNegative = negative === null
         ? /name="transfer\[transfer_lines_attributes\]\[0\]\[is_negative\]"[^>]*checked/.test(form) || amount < 0
         : Boolean(negative);
+      // Negative means "this account goes down". On a liability or revenue
+      // account that is a debit, so it goes the same way as the bank: a loan
+      // repaid is less bank and less loan. Elsewhere the two are opposite.
+      const toLiability = /^(Passiva|Omzet)\b/.test(options.find((o) => o.id === toId)?.label || "");
+      const toNegative = toLiability ? bankNegative : !bankNegative;
       const body = new URLSearchParams();
       for (const [k, v] of [
         ["authenticity_token", csrf],
@@ -238,7 +243,7 @@ export function createRompslompWeb({ email, password, slug = COMPANY_SLUG, fetch
         ["transfer[transfer_lines_attributes][1][account_id]", toId],
         ["transfer[transfer_lines_attributes][1][amount]", String(Math.abs(amount))],
         ["transfer[transfer_lines_attributes][1][is_negative]", "false"],
-        ...(bankNegative ? [] : [["transfer[transfer_lines_attributes][1][is_negative]", "true"]])
+        ...(toNegative ? [["transfer[transfer_lines_attributes][1][is_negative]", "true"]] : [])
       ]) body.append(k, v);
       const posted = await page(action, { method: "POST", form: body, xhr: true });
       // Refused: Rompslomp opens the form again, with what is wrong in it.
