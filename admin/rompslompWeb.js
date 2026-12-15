@@ -70,6 +70,15 @@ export function parsePaymentRows(html) {
   }).filter((r) => r.id);
 }
 
+/** What a form Rompslomp opened again says is wrong (or, failing that, its text without the account lists). */
+export function formErrors(body) {
+  const form = modalBody(body) || text(body);
+  const marked = [...form.matchAll(/<(\w+)[^>]*class="[^"]*(?:error|alert|invalid)[^"]*"[^>]*>([\s\S]*?)<\/\1>/gi)]
+    .map((m) => strip(m[2].replace(/<select[\s\S]*?<\/select>/gi, " "))).filter(Boolean);
+  return [...new Set(marked)].join("; ").slice(0, 300)
+    || strip(form.replace(/<select[\s\S]*?<\/select>|<script[\s\S]*?<\/script>/gi, " ")).slice(0, 300);
+}
+
 /** Rows of a pick list; kind "expense" or "earning". */
 export function parsePickRows(html, kind) {
   const attr = kind === "expense" ? "data-pick-expense" : "data-pick-earning";
@@ -232,7 +241,9 @@ export function createRompslompWeb({ email, password, slug = COMPANY_SLUG, fetch
         ...(bankNegative ? [] : [["transfer[transfer_lines_attributes][1][is_negative]", "true"]])
       ]) body.append(k, v);
       const posted = await page(action, { method: "POST", form: body, xhr: true });
-      return { ok: posted.status < 300 && !/has-error|error_explanation|inline-errors/.test(posted.body), body: posted.body.slice(0, 400) };
+      // Refused: Rompslomp opens the form again, with what is wrong in it.
+      const refused = posted.status >= 300 || /window\.modal\.open|has-error|error_explanation|inline-errors/.test(posted.body);
+      return { ok: !refused, body: refused ? formErrors(posted.body) : posted.body.slice(0, 400) };
     }
   };
 }
@@ -263,9 +274,12 @@ export function searchFor(row) {
 export function choosePick(rows, row, { twins = 1, taken = new Set() } = {}) {
   const t = row.target;
   const expected = round2(t.kind === "invoice" ? t.open : -row.amount);
-  const fit = rows.filter((r) => t.kind === "invoice"
+  const named = rows.filter((r) => t.kind === "invoice"
     ? r.number === t.number
     : (r.label === t.number || r.label.startsWith(`${t.number} `) || r.label.startsWith(`${t.number},`)) && r.date === t.date);
+  // Pairs on one deal may have other prices: those rows are other purchases.
+  const priced = named.filter((r) => r.amount != null && cents(r.amount) === cents(expected));
+  const fit = t.kind !== "invoice" && named.length > 1 && priced.length ? priced : named;
   if (fit.length !== twins) return { error: `${fit.length} rows for ${t.number} on the web` };
   const pick = fit.find((r) => !taken.has(r.id));
   if (!pick) return { error: `no row left for ${t.number} on the web` };
@@ -479,10 +493,13 @@ export async function runLinking({ deps, dry = true, verify = false, limit = Inf
 
   if (!dry || verify) {
     if (!web?.configured) throw new RompslompWebError("Linking needs ROMPSLOMP_WEB_EMAIL and ROMPSLOMP_WEB_PASSWORD on this service.");
-    let streak = 0;
+    // Per rule, and per account booked to: one kind that always fails (the Mollie loan, 05–15-12-2026)
+    // must not keep the others from being tried.
+    const streaks = new Map();
+    const kindOf = (row) => `${row.rule}:${row.target.label || ""}`;
     for (const row of wanted) {
       if (linked.length >= limit) break;
-      if (streak >= 5) { failed.push({ ...row, reason: "not tried: stopped after 5 failures in a row" }); continue; }
+      if ((streaks.get(kindOf(row)) || 0) >= 5) { failed.push({ ...row, reason: "not tried: 5 payments of this kind failed in a row" }); continue; }
       try {
         const found = (await web.payments(WEB_ACCOUNT[row.account], searchFor(row)))
           .filter((r) => r.date === row.paid_at && cents(r.amount) === cents(row.amount) && sameText(r.description, row.description));
@@ -510,11 +527,10 @@ export async function runLinking({ deps, dry = true, verify = false, limit = Inf
           // The web taking the journal is no proof: the payment must have
           // nothing left to book now.
           if (result.ok) {
-            const after = (await web.payments(WEB_ACCOUNT[row.account], searchFor(row)))
-              .filter((r) => r.date === row.paid_at && cents(r.amount) === cents(row.amount) && sameText(r.description, row.description));
-            const left = after.length === 1 ? after[0].left : null;
-            if (left == null || cents(left) !== 0) {
-              throw new RompslompWebError(`Rompslomp took the journal, but the payment has € ${left ?? "?"} left: ${strip(result.body).slice(0, 160)}`);
+            // The list holds what is still to book: a payment booked in full is gone from it.
+            const after = (await web.payments(WEB_ACCOUNT[row.account], searchFor(row))).find((r) => r.id === payment.id);
+            if (after && cents(after.left ?? row.amount) !== 0) {
+              throw new RompslompWebError(`Rompslomp took the journal, but the payment has € ${after.left ?? "?"} left: ${strip(result.body).slice(0, 160)}`);
             }
           }
         } else {
@@ -523,15 +539,15 @@ export async function runLinking({ deps, dry = true, verify = false, limit = Inf
           if (!choice.pick) throw new Mismatch(choice.error);
           result = await web.book(payment.id, kind === "expense" ? { expenseId: choice.pick.id } : { earningId: choice.pick.id });
         }
-        if (!result.ok) throw new RompslompWebError(`Rompslomp did not confirm: ${strip(result.body).slice(0, 160)}`);
+        if (!result.ok) throw new RompslompWebError(`Rompslomp did not confirm: ${strip(result.body).slice(0, 300)}`);
         linked.push({ ...row, web_payment_id: payment.id });
         if (row.target.difference && !verify) checks.push({ ...row, check: true, reason: `Linked, but € ${row.target.difference.toFixed(2)} short of its units: ${result.last || "the last purchase"} still has € ${row.target.difference.toFixed(2)} open. Check the units with Payment Note ${row.target.code}, then book the difference yourself.` });
-        streak = 0;
+        streaks.set(kindOf(row), 0);
       } catch (err) {
         // A document that does not look as planned is that payment's own
         // problem; anything else (login, errors, no confirmation) may be all
-        // of them, so five of those in a row stop the run.
-        if (!(err instanceof Mismatch)) streak += 1;
+        // of them, so five of those in a row stop that kind.
+        if (!(err instanceof Mismatch)) streaks.set(kindOf(row), (streaks.get(kindOf(row)) || 0) + 1);
         failed.push({ ...row, reason: err.message });
       }
       if ((linked.length + failed.length) % 25 === 0) await report({ done_count: linked.length + failed.length, linked, failed, review: [...checks, ...plan.review] });

@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { batchIdIn, expenseTotal, indexDocuments, invoiceNumbersIn, namesMatch, parseBankLine, paymentCodesIn, planLinks, sneakerAskOrderNumber, KRUISPOSTEN_PATH, ING_PATH } from "../admin/rompslompLinking.js";
-import { choosePick, modalBody, parsePaymentRows, parsePickRows, runLinking, searchFor, webAmount } from "../admin/rompslompWeb.js";
+import { batchIdIn, expenseTotal, indexDocuments, invoiceNumbersIn, namesMatch, parseBankLine, paymentCodesIn, planLinks, sneakerAskOrderNumber, KRUISPOSTEN_PATH, ING_PATH, MOLLIE_PATH } from "../admin/rompslompLinking.js";
+import { choosePick, formErrors, modalBody, parsePaymentRows, parsePickRows, runLinking, searchFor, webAmount } from "../admin/rompslompWeb.js";
 
 const cents = (n) => Math.round(Number(n) * 100);
 const line = (description, ex, vat = 0, qty = 1) => ({ description, price_without_vat: String(ex), vat_amount: String(vat), quantity: String(qty), price_with_vat: String(ex + vat) });
@@ -433,4 +433,56 @@ test("an ING batch (Payment Export) is booked over the purchases of every seller
   // A batch is ours: no slack for a short payment.
   assert.equal(plan(-245).link.length, 0);
   assert.match(plan(-245).review[0].reason, /KCP-20261202093824/);
+});
+
+test("pairs on one deal with other prices: each takes the row of its own price", () => {
+  const row = (id, amount, status = "Nog niet betaald") => ({ id, label: "Purchase Order EXTD-000200", date: "2026-12-07", status, amount });
+  const item = (total) => ({ amount: -total, target: { kind: "expense", number: "Purchase Order EXTD-000200", date: "2026-12-07" } });
+  const rows = [row("a", 50), row("b", 50), row("c", 70)];
+  assert.equal(choosePick(rows, item(70)).pick.id, "c");
+  assert.match(choosePick(rows, item(50)).error, /2 rows/);
+  assert.match(choosePick(rows, item(60)).error, /3 rows/);
+  assert.match(choosePick([row("a", 50), row("c", 70, "Betaald")], item(70)).error, /Betaald/);
+});
+
+test("the same name matches even when every word in it is generic", () => {
+  assert.equal(namesMatch("JM-Resell", "JM-Resell"), true);
+  assert.equal(namesMatch("JM-Resell", "BK-Resell"), false);
+});
+
+test("a Mollie account line without a reference goes on the list; on ING it is only counted", () => {
+  const d = "Naam: ZECHENG LIANGOmschrijving: bank-transferIBAN: LU244080000054411167";
+  const plan = planLinks({ payments: [pay(1, -2991.63, d, MOLLIE_PATH), pay(2, -2991.63, d)], allPayments: [], docs: indexDocuments({ invoices: [], expenses: [], unpaidExpenseIds: new Set() }), lookups: {} });
+  assert.deepEqual(plan.review.map((r) => r.payment_id), [1]);
+  assert.equal(plan.skipped["outgoing without a reference"], 1);
+});
+
+test("journals: gone from the list is booked, and one kind that keeps failing does not stop the others", async () => {
+  const loans = [1, 2, 3, 4, 5, 6].map((i) => pay(i, -i, `Mollie payout 19561756.2612.0${i}: aflossing Mollie Capital`, KRUISPOSTEN_PATH));
+  const costs = pay(9, -0.31, "Mollie payout 19561756.2612.08: kosten", KRUISPOSTEN_PATH);
+  const from = pay(10, -1418, "Naam: Payout by Kickz CaviarOmschrijving: Mollie to INGIBAN: NL21INGB0109644271", MOLLIE_PATH);
+  const to = pay(11, 1418, "Naam: Payout by Kickz Caviar B.V.Omschrijving: Mollie to INGIBAN: NL05MLLE0817906495");
+  const open = [...loans, costs, from, to];
+  const pages = { "/payments?selection=unbooked": { payments: open }, "/payments?selection=all": { payments: open } };
+  const rompslomp = { read: async (path) => (path.includes("page=1&") ? pages[path.split("&page=")[0]] : null) || { payments: [], expenses: [], sales_invoices: [] } };
+  const booked = new Set();
+  const web = {
+    configured: true,
+    payments: async () => open.filter((p) => !booked.has(String(p.id))).map((p) => ({ id: String(p.id), date: "2026-11-12", amount: Number(p.amount), left: Number(p.amount), description: p.description })),
+    bookToAccount: async (id, { toName }) => {
+      if (toName === "Lening Mollie Capital") return { ok: false, body: "Rekening mag niet" };
+      booked.add(id);
+      return { ok: true, body: "window.reloadPage()" };
+    }
+  };
+  const out = await runLinking({ deps: { rompslomp, web }, dry: false });
+  assert.deepEqual(out.linked.map((r) => r.payment_id).sort((a, b) => a - b), [9, 10, 11]);
+  assert.equal(out.failed.length, 6);
+  assert.match(out.failed[0].reason, /Rekening mag niet/);
+  assert.match(out.failed[5].reason, /5 payments of this kind/);
+});
+
+test("a form Rompslomp opens again tells what is wrong", () => {
+  const html = '<h1>Nieuwe boeking</h1><form><select><option>Bank</option></select><div class="help-inline error">Datum ligt in een afgesloten periode</div></form>';
+  assert.equal(formErrors(`window.modal.open({"body":${JSON.stringify(html)},"name":"x"})`), "Datum ligt in een afgesloten periode");
 });

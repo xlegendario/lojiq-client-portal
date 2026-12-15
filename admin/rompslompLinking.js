@@ -202,6 +202,9 @@ export function namesMatchAll(bankName, contactName) {
 }
 
 export function namesMatch(bankName, contactName) {
+  // The very same name, even when all its words are generic ("JM-Resell").
+  const plain = (v) => text(v).normalize("NFKD").toLowerCase().replace(/[^a-z0-9]+/g, "");
+  if (plain(bankName).length >= 5 && plain(bankName) === plain(contactName)) return true;
   const a = new Set(nameTokens(bankName));
   const b = nameTokens(contactName);
   if (!a.size || !b.length) return false;
@@ -284,6 +287,14 @@ export function planLinks({ payments = [], allPayments = [], docs, lookups = {} 
   const claims = new Map();
 
   const woovinBank = [];
+  // Nothing of ours to find on the line. ING is full of those (cards, PayPal,
+  // GOAT) and only counts them; the Mollie account has few, so each of them
+  // is on the list and nothing on that account stays open unseen (15-12-2026).
+  const leave = (p, reason) => {
+    if (text(p.account_path) === MOLLIE_PATH) toReview(p, "No order, invoice or Payment Note code of ours on this line: book it by hand");
+    else skip(reason);
+  };
+
   const mollieBank = [];
 
   // Customers with open invoices, read once when first needed.
@@ -379,7 +390,7 @@ export function planLinks({ payments = [], allPayments = [], docs, lookups = {} 
       toLink(p, "mollie_capital_loan", { kind: "account", id: "Lening Mollie Capital", number: "Lening Mollie Capital", label: "Lening Mollie Capital", contact: bank.name, total: round2(amount) }, { reference: "Lening Mollie Capital" });
       continue;
     }
-    if (/Mollie/i.test(bank.name) || /Mollie/i.test(d)) { skip("Mollie (out of scope)"); continue; }
+    if (/Mollie/i.test(bank.name) || /Mollie/i.test(d)) { leave(p, "Mollie (out of scope)"); continue; }
 
     // ---- 2. Bank lines with a reference
     if (amount > 0) {
@@ -411,7 +422,7 @@ export function planLinks({ payments = [], allPayments = [], docs, lookups = {} 
         if (from.length === 1) {
           const c = from[0];
           toReview(p, `No invoice number. ${c.name} has ${c.count} open invoice${c.count === 1 ? "" : "s"} (€ ${c.open.toFixed(2)}): link this payment to the ones it pays by hand.`);
-        } else skip("incoming without a reference");
+        } else leave(p, "incoming without a reference");
         continue;
       }
       if (bank.returned) { toReview(p, "returned payment (Reden:)"); continue; }
@@ -440,7 +451,7 @@ export function planLinks({ payments = [], allPayments = [], docs, lookups = {} 
     const batchId = amount < 0 ? batchIdIn(d) : "";
     const codes = batchId ? [batchId] : paymentCodesIn(all);
     const orders = batchId ? [] : orderIdsIn(all);
-    if (!codes.length && !orders.length) { skip("outgoing without a reference"); continue; }
+    if (!codes.length && !orders.length) { leave(p, "outgoing without a reference"); continue; }
     if (bank.returned) { toReview(p, "returned payment (Reden:)"); continue; }
 
     if (orders.length === 1 && !codes.length) {
