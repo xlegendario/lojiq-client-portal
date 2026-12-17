@@ -233,10 +233,21 @@
   .pv-total { display: flex; justify-content: space-between; align-items: baseline; margin-top: 4px; padding: 10px 12px; border-radius: 9px; background: rgba(47, 128, 237, 0.12); border: 1px solid rgba(47, 128, 237, 0.3); }
   .pv-total span { font-size: 12px; font-weight: 600; color: var(--primary-soft); text-transform: uppercase; letter-spacing: 0.05em; }
   .pv-total strong { font-size: 22px; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+  .pv-stock { background: none; border-color: var(--border); }
+  .pv-stock span { color: var(--muted); }
+  .pr-split { margin: 12px 0 10px; }
+  .pr-split[hidden], .pv-stock[hidden] { display: none; }
   .pv-note { margin: 8px 0 0; font-size: 11.5px; color: #6B6B75; }
   @media (max-width: 860px) {
     .pm-grid { grid-template-columns: 1fr; gap: 18px; }
     .pm-preview { position: static; }
+  }
+  @media (max-width: 480px) {
+    .pr-bands.split .money { width: 62px; padding: 0 6px; gap: 2px; }
+    .pr-bands.split .from { min-width: 0; font-size: 12px; }
+    .pr-bands.split .range { gap: 4px; }
+    .pr-bands.split th { letter-spacing: 0; text-transform: none; }
+    .pr-bands.split .act { width: 24px; }
   }
   .pr-meter { height: 8px; border-radius: 99px; background: var(--border); overflow: hidden; margin: 6px 0 12px; }
   .pr-meter span { display: block; height: 100%; border-radius: 99px; background: var(--primary); }
@@ -548,8 +559,9 @@
             <div>
               <h2>Your pricing margins</h2>
               <p class="sub" id="pr-margin-use">Set the margin added to the Lojiq price. These margins apply to Lojiq Stock pricing, Autopricing and newly added products.</p>
+              <label class="switch pr-split" id="pr-split-row" hidden><input type="checkbox" id="pr-split"><span class="knob"></span>Use a different margin for Lojiq Stock</label>
               <table class="pr-bands">
-                <thead><tr><th>Lojiq price range</th><th class="num">Your margin</th><th class="act"></th></tr></thead>
+                <thead><tr><th>Lojiq price range</th><th class="num" id="pr-margin-head">Your margin</th><th class="num" id="pr-stock-head" hidden>Lojiq Stock</th><th class="act"></th></tr></thead>
                 <tbody id="pr-bands"></tbody>
               </table>
               <div class="pr-row">
@@ -595,7 +607,8 @@
                 <div><dt>Your margin<small id="pv-range"></small></dt><dd id="pv-margin">—</dd></div>
                 <div><dt>Price ending<small id="pv-ending-name"></small></dt><dd id="pv-ending">—</dd></div>
               </dl>
-              <div class="pv-total"><span>Retail price</span><strong id="pv-total">—</strong></div>
+              <div class="pv-total"><span id="pv-total-name">Retail price</span><strong id="pv-total">—</strong></div>
+              <div class="pv-total pv-stock" id="pv-stock-row" hidden><span>Lojiq Stock</span><strong id="pv-stock">—</strong></div>
               <p class="pv-note" id="pv-note">Includes changes you have not saved yet.</p>
             </aside>
           </div>
@@ -2153,7 +2166,7 @@
     autopricing), its price ending, and how many of its free autopricing
     products are used. A store without the subscription sees the offer on top.
   */
-  const pr = { info: null, bands: [], saved: "[]" };
+  const pr = { info: null, bands: [], split: false, saved: "[]", savedBands: [] };
 
   // The agreed margin at a Lojiq price: the last agreement band at or below it.
   function agreedAt(basis) {
@@ -2163,7 +2176,16 @@
     return found ? found.margin : null;
   }
 
-  const prKey = () => JSON.stringify(pr.bands.map((b) => [Number(b.from), Number(b.margin)]));
+  const prKey = () => JSON.stringify(pr.bands.map((b) => [Number(b.from), Number(b.margin), pr.split ? Number(b.stock) : Number(b.margin)]));
+  const stockTooLow = (b) => pr.split && Number(b.stock) < Number(b.margin);
+
+  // Takes the bands as the server gives them; a band without a stock margin sells our pairs on the same one.
+  function takeBands(bands) {
+    pr.split = bands.some((b) => b.stock !== undefined && b.stock !== b.margin);
+    pr.bands = bands.map((b) => ({ from: b.from, margin: b.margin, stock: b.stock ?? b.margin }));
+    pr.saved = prKey();
+    pr.savedBands = bands;
+  }
 
   function drawPricing() {
     const info = pr.info;
@@ -2186,9 +2208,20 @@
       ? "To activate your plan, contact us in your Lojiq Discord channel."
       : "Ask us about the plans in your Lojiq Discord channel.";
 
-    $("pr-margin-use").textContent = info.price_sync
+    $("pr-margin-use").textContent = pr.split
+      ? "Set the margin added to the Lojiq price. Market prices is for every size we don't have in stock, Lojiq Stock for the pairs we hold."
+      : info.price_sync
       ? "Set the margin added to the Lojiq price. These margins apply to Lojiq Stock pricing, Autopricing and newly added products."
       : "Set the margin added to the Lojiq price. These margins apply to Autopricing and newly added products.";
+
+    /*
+      Lojiq Stock gets a margin of its own only when the store asks for one
+      (Dario, 17-12-2026). Without Price Sync? we set no prices on our stock.
+    */
+    $("pr-split-row").hidden = !info.price_sync && !pr.split;
+    $("pr-split").checked = pr.split;
+    $("pr-stock-head").hidden = !pr.split;
+    $("pr-margin-head").textContent = pr.split ? "Market prices" : "Your margin";
 
     const rows = pr.bands.map((b, i) => {
       /*
@@ -2201,18 +2234,27 @@
         ? `<span class="dash">–</span><span class="money"><i>€</i><input type="number" min="1" step="1" inputmode="decimal" data-band="${i}" data-field="upto" value="${esc(next.from)}" data-old="${esc(next.from)}" aria-label="Range up to"></span>`
         : `<span class="andup">and up</span>`;
       const agreed = agreedAt(Number(b.from) || 0);
-      const low = agreed !== null && Number(b.margin) < agreed;
-      return `<tr class="${low ? "haswarn" : ""}">
+      // Where the order limits follow this table there is no other agreement to fall below.
+      const warning = stockTooLow(b)
+        ? "Your margin on Lojiq Stock can't be lower than on market prices."
+        : !info.limits_follow && agreed !== null && Number(b.margin) < agreed
+          ? `Below your agreed margin (${esc(euro(agreed))}): Lojiq may struggle to source products, resulting in a lower fulfillment rate.`
+          : "";
+      return `<tr class="${warning ? "haswarn" : ""}">
           <td><span class="range">${from}${range}</span></td>
-          <td class="num"><span class="money"><i>€</i><input type="number" min="0" step="0.5" inputmode="decimal" data-band="${i}" data-field="margin" value="${esc(b.margin)}" aria-label="Margin"></span></td>
+          <td class="num"><span class="money"><i>€</i><input type="number" min="0" step="0.5" inputmode="decimal" data-band="${i}" data-field="margin" value="${esc(b.margin)}" aria-label="${pr.split ? "Margin on market prices" : "Margin"}"></span></td>${pr.split ? `
+          <td class="num"><span class="money"><i>€</i><input type="number" min="0" step="0.5" inputmode="decimal" data-band="${i}" data-field="stock" value="${esc(b.stock)}" aria-label="Margin on Lojiq Stock"></span></td>` : ""}
           <td class="act">${i === 0 ? "" : `<button class="x" type="button" data-drop="${i}" aria-label="Remove this price range">×</button>`}</td>
-        </tr>` + (low ? `<tr class="warnrow"><td colspan="3">Below your agreed margin (${esc(euro(agreed))}): Lojiq may struggle to source products, resulting in a lower fulfillment rate.</td></tr>` : "");
+        </tr>` + (warning ? `<tr class="warnrow"><td colspan="${pr.split ? 4 : 3}">${warning}</td></tr>` : "");
     });
     $("pr-bands").innerHTML = rows.join("");
+    $("pr-bands").closest("table").classList.toggle("split", pr.split);
 
     const changed = prKey() !== pr.saved;
-    $("pr-save").disabled = !changed;
-    $("pr-reset").hidden = !info.saved;
+    $("pr-save").disabled = !changed || pr.bands.some(stockTooLow);
+    // Where the agreement follows this table the button undoes what is not saved yet.
+    $("pr-reset").hidden = info.limits_follow ? !changed : !info.saved;
+    $("pr-reset").textContent = info.limits_follow ? "Undo changes" : "Reset to agreed margins";
     $("pr-state").className = "pr-state" + (changed ? " unsaved" : "");
     $("pr-state").textContent = changed
       ? "Not saved yet."
@@ -2262,6 +2304,10 @@
     $("pv-ending-name").textContent = ENDING_NAMES[ending] || "Ends in " + ending;
     $("pv-ending").textContent = shift === null ? "—" : "+ " + euro(shift);
     $("pv-total").textContent = total === null ? "—" : euro(total);
+    const stock = total === null || !pr.split ? null : pricingLib.storeBandPrice({ basis, bands: pricingLib.stockBands(bands), merchantFields: fields });
+    $("pv-stock-row").hidden = !pr.split;
+    $("pv-total-name").textContent = pr.split ? "Market price item" : "Retail price";
+    $("pv-stock").textContent = stock === null ? "—" : euro(stock);
     const unsaved = prKey() !== pr.saved || String(ending) !== String(Number(pr.info.price_ending) || 0);
     $("pv-note").textContent = unsaved ? "Includes changes you have not saved yet." : "With your current settings.";
   }
@@ -2273,9 +2319,8 @@
       const info = await api("/api/pricing");
       if (!info.connected) return;
       pr.info = info;
-      pr.bands = (info.bands || []).map((b) => ({ from: b.from, margin: b.margin }));
       // What is shown is what applies now: unchanged, there is nothing to save.
-      pr.saved = prKey();
+      takeBands(info.bands || []);
       const select = $("pr-ending");
       const wanted = String(Number(info.price_ending) || 0);
       if (![...select.options].some((o) => o.value === wanted)) select.add(new Option("Ends in " + wanted, wanted));
@@ -2299,7 +2344,7 @@
     }
     // Only the buttons and the text below; redrawing the table would take the cursor away.
     const changed = prKey() !== pr.saved;
-    $("pr-save").disabled = !changed;
+    $("pr-save").disabled = !changed || pr.bands.some(stockTooLow);
     $("pr-state").className = "pr-state" + (changed ? " unsaved" : "");
     $("pr-state").textContent = changed ? "Not saved yet." : "";
     drawPreview();
@@ -2335,19 +2380,30 @@
   });
 
   $("pr-add-band").addEventListener("click", () => {
-    const last = pr.bands[pr.bands.length - 1] || { from: 0, margin: 25 };
-    pr.bands.push({ from: Number(last.from) + 100, margin: Number(last.margin) });
+    const last = pr.bands[pr.bands.length - 1] || { from: 0, margin: 25, stock: 25 };
+    pr.bands.push({ ...last, from: Number(last.from) + 100 });
     drawPricing();
   });
 
   $("pr-reset").addEventListener("click", () => {
-    pr.bands = (pr.info?.agreement || []).map((b) => ({ ...b }));
+    if (pr.info?.limits_follow) takeBands(pr.savedBands);
+    else {
+      pr.split = false;
+      pr.bands = (pr.info?.agreement || []).map((b) => ({ from: b.from, margin: b.margin, stock: b.margin }));
+    }
+    drawPricing();
+  });
+
+  // On: Lojiq Stock starts on the margins as they stand, so only the market ones change from here.
+  $("pr-split").addEventListener("change", (event) => {
+    pr.split = event.target.checked;
+    pr.bands.forEach((b) => { b.stock = b.margin; });
     drawPricing();
   });
 
   $("pr-save").addEventListener("click", async (event) => {
     const button = event.currentTarget;
-    const bands = pr.bands.map((b) => ({ from: Number(b.from), margin: Number(b.margin) }));
+    const bands = pr.bands.map((b) => ({ from: Number(b.from), margin: Number(b.margin), ...(pr.split ? { stock: Number(b.stock) } : {}) }));
     if (bands.some((b) => !Number.isFinite(b.from) || !Number.isFinite(b.margin) || b.margin < 0)) {
       return say("Every band needs a price and a margin of €0 or more.");
     }
@@ -2358,9 +2414,8 @@
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ bands })
       });
-      pr.bands = answer.bands.map((b) => ({ ...b }));
       pr.info.saved = answer.saved;
-      pr.saved = prKey();
+      takeBands(answer.bands);
       say("Margins saved.");
     } catch (err) {
       say(err.message === "LOGIN" ? "Please log in again first." : err.message);

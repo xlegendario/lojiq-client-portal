@@ -20,6 +20,7 @@ import { normalizeSize } from "./vendor/sizes.js";
 import { modelFor } from "./vendor/models.js";
 import { STORE_MARGINS, readStoreMargins, sellingPriceFor } from "./vendor/storePricing.js";
 import { startBands } from "./vendor/storeMargins.js";
+import { firmRangeFields, followsPricing } from "./marginSync.js";
 
 dotenv.config();
 
@@ -3226,6 +3227,11 @@ app.post("/api/catalogue/choose", express.json({ limit: "10kb" }), async (req, r
  * on its agreement (the Firm Range in Merchants), and the tab shows that
  * agreement turned into bands (startBands) as its starting point.
  *
+ * On a Firm Range store saving also moves the order limits in Merchants
+ * (marginSync.js). A store may set a second margin per band for Lojiq Stock
+ * (`stock`), at least its margin on market prices: our consignors would get a
+ * lower offer instead of a confirmation otherwise.
+ *
  * Autopricing: free for FREE_AUTOPRICING products for every store we can
  * reach in Shopify (a token, orders through the API or both - not a store
  * that only orders by hand). Autopricing? in Merchants is the subscription:
@@ -3353,6 +3359,8 @@ app.get("/api/pricing", async (req, res) => {
     res.json({
       ok: true,
       connected: true,
+      // Firm Range: the order limits in Merchants follow this table (marginSync.js).
+      limits_follow: followsPricing(fields),
       price_sync: Boolean(fields["Price Sync?"]),
       subscribed: access.subscribed,
       free: access.free,
@@ -3372,6 +3380,68 @@ app.get("/api/pricing", async (req, res) => {
   }
 });
 
+/*
+ * Saves a store's margins, and with them its order limits in Merchants.
+ *
+ * Merchants first: when that fails nothing has changed, and when the second
+ * write fails the old limits go back, so the shop's prices and what we may
+ * pay for its orders never part.
+ *
+ * Saved, the table is what the shop gets: Lojiq price + margin, up to the
+ * price ending (Dario, 07-12-2026). The Firm Range rule it replaces comes
+ * out EUR 1-3 lower on most pairs - it settles on the lowest price its own
+ * check accepts, which rounds the allowance up to EUR 2,50 steps - and the
+ * table is meant to be exactly what a store sees in its shop.
+ */
+async function saveStoreMargins(merchantId, fields, raw) {
+  const bands = cleanBands(raw);
+
+  if (!bands.length || bands.length > 40) return { error: "Give between 1 and 40 margin bands." };
+  if (bands[0].from !== 0) return { error: "The first band has to start at €0." };
+  if (new Set(bands.map((b) => b.from)).size !== bands.length) return { error: "Two bands start at the same amount." };
+  if (bands.some((b) => b.margin > 1000 || b.stock > 1000)) return { error: "A margin above €1.000 is not accepted." };
+  if (bands.some((b) => b.stock < b.margin)) return { error: "Your margin on Lojiq Stock can't be lower than your margin on market prices." };
+
+  const limits = followsPricing(fields) ? firmRangeFields(bands, fields) : null;
+
+  if (limits) await airtable(AIRTABLE_MERCHANTS_TABLE).update(merchantId, limits);
+
+  try {
+    await supabaseCall("autoprice_settings?on_conflict=merchant_record_id", {
+      method: "POST",
+      headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+      body: JSON.stringify({ merchant_record_id: merchantId, margin_bands: bands, lojiq_stock: true, updated_at: new Date().toISOString() })
+    });
+  } catch (err) {
+    if (limits) {
+      const before = Object.fromEntries(Object.keys(limits).map((name) => [name, fields[name] ?? null]));
+
+      await airtable(AIRTABLE_MERCHANTS_TABLE).update(merchantId, before)
+        .catch((undo) => console.error(`Order limits of ${merchantId} could not be put back:`, undo));
+    }
+
+    throw err;
+  }
+
+  if (limits) console.log(`[pricing] margins of ${merchantId} saved, order limits in Merchants follow`);
+
+  return { bands };
+}
+
+/*
+ * A price ending moves prices into other Firm Range bands, so the order
+ * limits are written with it for a store that saved its own margins.
+ */
+async function savePriceEnding(merchantId, fields, ending) {
+  const row = followsPricing(fields) ? await storeMarginsRow(merchantId) : null;
+  const bands = row?.lojiq_stock === true ? cleanBands(row.margin_bands) : [];
+  const limits = bands.length
+    ? firmRangeFields(bands, { ...fields, "Price Ending": ending })
+    : {};
+
+  await airtable(AIRTABLE_MERCHANTS_TABLE).update(merchantId, { ...limits, "Price Ending": ending || null });
+}
+
 app.post("/api/pricing/margins", express.json({ limit: "10kb" }), async (req, res) => {
   try {
     const merchantId = await shelfMerchantId(req, res);
@@ -3384,39 +3454,11 @@ app.post("/api/pricing/margins", express.json({ limit: "10kb" }), async (req, re
       return res.status(403).json({ error: "Connect your Shopify to Lojiq first." });
     }
 
-    const bands = cleanBands(req.body?.bands);
+    const { bands, error } = await saveStoreMargins(merchantId, fields, req.body?.bands);
 
-    if (!bands.length || bands.length > 40) return res.status(400).json({ error: "Give between 1 and 40 margin bands." });
-    if (bands[0].from !== 0) return res.status(400).json({ error: "The first band has to start at €0." });
-    if (new Set(bands.map((b) => b.from)).size !== bands.length) return res.status(400).json({ error: "Two bands start at the same amount." });
-    if (bands.some((b) => b.margin > 1000)) return res.status(400).json({ error: "A margin above €1.000 is not accepted." });
+    if (error) return res.status(400).json({ error });
 
-    const now = new Date().toISOString();
-
-    /*
-      Saved, the table is what the shop gets: Lojiq price + margin, up to the
-      price ending (Dario, 07-12-2026). The Firm Range rule it replaces comes
-      out EUR 1-3 lower on most pairs - it settles on the lowest price its own
-      check accepts, which rounds the allowance up to EUR 2,50 steps - and the
-      table is meant to be exactly what a store sees in its shop.
-    */
-    const own = true;
-
-    try {
-      await supabaseCall("autoprice_settings?on_conflict=merchant_record_id", {
-        method: "POST",
-        headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
-        body: JSON.stringify({ merchant_record_id: merchantId, margin_bands: bands, lojiq_stock: own, updated_at: now })
-      });
-    } catch (err) {
-      // sql/store_margins_lojiq_stock.sql not run yet.
-      if (/lojiq_stock/.test(err.message)) {
-        return res.status(503).json({ error: "Saving margins is not available yet. Try again later." });
-      }
-      throw err;
-    }
-
-    res.json({ ok: true, bands, saved: own });
+    res.json({ ok: true, bands, saved: true });
   } catch (err) {
     console.error("Failed to save margins:", err);
     res.status(500).json({ error: "Could not save your margins", details: err.message });
@@ -3433,7 +3475,9 @@ app.post("/api/pricing/price-ending", express.json({ limit: "1kb" }), async (req
 
     if (!merchantId) return;
 
-    if (!autopricingAccess(await merchantFieldsFor(merchantId)).connected) {
+    const fields = await merchantFieldsFor(merchantId);
+
+    if (!autopricingAccess(fields).connected) {
       return res.status(403).json({ error: "Connect your Shopify to Lojiq first." });
     }
 
@@ -3443,7 +3487,7 @@ app.post("/api/pricing/price-ending", express.json({ limit: "1kb" }), async (req
       return res.status(400).json({ error: "Choose cents below €1 (like 0.50) or a last digit from 1 to 9." });
     }
 
-    await airtable(AIRTABLE_MERCHANTS_TABLE).update(merchantId, { "Price Ending": ending || null });
+    await savePriceEnding(merchantId, fields, ending);
 
     res.json({ ok: true, price_ending: ending });
   } catch (err) {
@@ -3461,8 +3505,8 @@ app.post("/api/pricing/price-ending", express.json({ limit: "1kb" }), async (req
  * row, with the store's own Lojiq margins turned into autopricing bands
  * (startBands in shopify-active-product-sync); until then the tab says it is
  * being prepared. Unticked, the row stays (margins kept) and the tab is gone. The store sets its own margins
- * per cost band (separate from the Firm Range in Merchants, which stays the
- * order limit), looks at what its prices would become, and puts products
+ * per cost band (the Firm Range in Merchants, the order limit, follows them:
+ * marginSync.js), looks at what its prices would become, and puts products
  * live one by one. Only live products get their prices written to Shopify,
  * by the autopricing run in shopify-active-product-sync.
  * ------------------------------------------------------------------ */
@@ -3509,7 +3553,16 @@ const PREPARING = "Autopricing is being set up for your store: your prices appea
 
 function cleanBands(raw) {
   return (Array.isArray(raw) ? raw : [])
-    .map((b) => ({ from: Math.round(Number(b?.from) * 100) / 100, margin: Math.round(Number(b?.margin) * 100) / 100 }))
+    .map((b) => {
+      const stock = b?.stock === null || b?.stock === undefined || b?.stock === "" ? NaN : Math.round(Number(b.stock) * 100) / 100;
+
+      return {
+        from: Math.round(Number(b?.from) * 100) / 100,
+        margin: Math.round(Number(b?.margin) * 100) / 100,
+        // The store's own margin on Lojiq Stock; absent when it is the same one.
+        ...(Number.isFinite(stock) && stock >= 0 ? { stock } : {})
+      };
+    })
     .filter((b) => Number.isFinite(b.from) && b.from >= 0 && Number.isFinite(b.margin) && b.margin >= 0)
     .sort((a, b) => a.from - b.from);
 }
@@ -3682,18 +3735,9 @@ app.post("/api/autopricing/margins", express.json({ limit: "10kb" }), async (req
       return res.status(403).json({ error: "Autopricing is not switched on for your store." });
     }
 
-    const bands = cleanBands(req.body?.bands);
+    const { bands, error } = await saveStoreMargins(merchantId, settings.merchant_fields, req.body?.bands);
 
-    if (!bands.length || bands.length > 40) return res.status(400).json({ error: "Give between 1 and 40 margin bands." });
-    if (bands[0].from !== 0) return res.status(400).json({ error: "The first band has to start at €0." });
-    if (new Set(bands.map((b) => b.from)).size !== bands.length) return res.status(400).json({ error: "Two bands start at the same amount." });
-    if (bands.some((b) => b.margin > 1000)) return res.status(400).json({ error: "A margin above €1.000 is not accepted." });
-
-    await supabaseCall(`autoprice_settings?merchant_record_id=eq.${encodeURIComponent(merchantId)}`, {
-      method: "PATCH",
-      headers: { Prefer: "return=minimal" },
-      body: JSON.stringify({ margin_bands: bands, updated_at: new Date().toISOString() })
-    });
+    if (error) return res.status(400).json({ error });
 
     res.json({ ok: true, bands });
   } catch (err) {
@@ -3713,7 +3757,9 @@ app.post("/api/autopricing/price-ending", express.json({ limit: "1kb" }), async 
 
     if (!merchantId) return;
 
-    if (!(await autopricingSettings(merchantId))) {
+    const settings = await autopricingSettings(merchantId);
+
+    if (!settings) {
       return res.status(403).json({ error: "Autopricing is not switched on for your store." });
     }
 
@@ -3723,7 +3769,7 @@ app.post("/api/autopricing/price-ending", express.json({ limit: "1kb" }), async 
       return res.status(400).json({ error: "Choose cents below €1 (like 0.50) or a last digit from 1 to 9." });
     }
 
-    await airtable(AIRTABLE_MERCHANTS_TABLE).update(merchantId, { "Price Ending": ending || null });
+    await savePriceEnding(merchantId, settings.merchant_fields, ending);
 
     res.json({ ok: true, price_ending: ending });
   } catch (err) {
