@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { batchIdIn, expenseTotal, indexDocuments, invoiceNumbersIn, namesMatch, parseBankLine, paymentCodesIn, planLinks, sneakerAskOrderNumber, KRUISPOSTEN_PATH, ING_PATH, MOLLIE_PATH } from "../admin/rompslompLinking.js";
-import { choosePick, createRompslompWeb, formErrors, modalBody, parsePaymentRows, parsePickRows, runLinking, searchFor, webAmount } from "../admin/rompslompWeb.js";
+import { choosePick, createRompslompWeb, formErrors, loadLookups, modalBody, parsePaymentRows, parsePickRows, runLinking, searchFor, webAmount } from "../admin/rompslompWeb.js";
 
 const cents = (n) => Math.round(Number(n) * 100);
 const line = (description, ex, vat = 0, qty = 1) => ({ description, price_without_vat: String(ex), vat_amount: String(vat), quantity: String(qty), price_with_vat: String(ex + vat) });
@@ -507,4 +507,21 @@ test("a journal balances: a loan goes the bank's way, costs the other way", asyn
   assert.equal(await signs("Lening Mollie Capital", true), "--"); // repaid
   assert.equal(await signs("Lening Mollie Capital", false), "++"); // the € 20.000 coming in
   assert.equal(await signs("Rente lasten", true), "-+");
+});
+
+test("a batch unit is looked up by its Ticket Number, also after the pair was sold again", async () => {
+  const unit = (id, fields) => ({ id, fields: { "Payment Note": "375 (KCP-20261216211715)", "Final Purchase Price": 125, ...fields } });
+  const airtable = {
+    select: async (table) => ({
+      records: table === "Inventory Units"
+        ? [
+            unit("u1", { "Item ID": "CS-008593", "Ticket Number": "ORD-030764", "Unfulfilled Orders Log": ["recNew"] }),
+            unit("u2", { "Item ID": "PCS-005903", "Ticket Number": "IST-000075", "Unfulfilled Orders Log": ["recPartner"] }),
+            unit("u3", { "Item ID": "OUT-1", "Member WTB ID": ["MWTB-000570"] })
+          ]
+        : [{ id: "recNew", fields: { "Order ID": "ORD-033591" } }, { id: "recPartner", fields: { "Order ID": "ORD-010029" } }]
+    })
+  };
+  const { paymentCode } = await loadLookups({ airtable, payments: [pay(1, -375, "Batch ID: KCP-20261216211715Totaal 3 posten")] });
+  assert.deepEqual(paymentCode.get("KCP-20261216211715").map((u) => u.orderId), ["ORD-030764", "ORD-010029", "MWTB-000570"]);
 });

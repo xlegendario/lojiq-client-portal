@@ -339,11 +339,15 @@ export async function loadLookups({ airtable, payments }) {
   const first = (v) => text(Array.isArray(v) ? v[0] : v);
   for (const code of codes) {
     const rows = await all("Inventory Units", `FIND(${quote(code)},{Payment Note}&'')`,
-      ["Item ID", "Payment Note", "Final Purchase Price", "Unfulfilled Orders Log", "Member WTB ID", "External Deal ID", "External Sales Log"]);
+      ["Item ID", "Payment Note", "Final Purchase Price", "Ticket Number", "Unfulfilled Orders Log", "Member WTB ID", "External Deal ID", "External Sales Log"]);
     // "2655 (AKA20261805)" or the bare code; "AKA20260808" must not take "AKA20260808-1".
     const exact = rows.filter((r) => new RegExp(`\\(${code}\\)|^${code}$`).test(text(r.fields?.["Payment Note"])));
 
-    // The purchase is booked as "Purchase Order <the order's id>".
+    // The purchase is booked as "Purchase Order <the order's id>": the order the
+    // seller is paid for, which is the Ticket Number. The order link moves on
+    // when a pair that came back is sold again (ORD-030764's pair sat on
+    // ORD-033591, and the whole batch of 16-12-2026 would have stayed open).
+    // Partner stock has an IST- ticket; there the linked order counts.
     const uol = [...new Set(exact.map((r) => first(r.fields["Unfulfilled Orders Log"])).filter(Boolean))];
     const orderIds = new Map();
     for (let i = 0; i < uol.length; i += 40) {
@@ -364,7 +368,8 @@ export async function loadLookups({ airtable, payments }) {
     }
     paymentCode.set(code, exact.map((r) => {
       const f = r.fields || {};
-      const orderId = orderIds.get(first(f["Unfulfilled Orders Log"])) || first(f["Member WTB ID"]) || text(f["External Deal ID"]) || dealIds.get(first(f["External Sales Log"])) || "";
+      const ticket = text(f["Ticket Number"]).match(/^(?:ORD|POFF|EXTD|MWTB|EORD)-\d+$/)?.[0];
+      const orderId = ticket || orderIds.get(first(f["Unfulfilled Orders Log"])) || first(f["Member WTB ID"]) || text(f["External Deal ID"]) || dealIds.get(first(f["External Sales Log"])) || "";
       return { unit: text(f["Item ID"]), orderId, price: Number(f["Final Purchase Price"] || 0) };
     }));
   }
