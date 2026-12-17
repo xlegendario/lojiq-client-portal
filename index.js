@@ -1697,7 +1697,10 @@ function buildOrderViewFormula(view, merchant = {}) {
   }
 
   if (view === "offers") {
+    // A marketplace sale ("OBLIO Consignment") waits on its consignor, not on
+    // the store. KC leaves it out of the list, so it is not counted either.
     return `AND(
+      NOT(REGEX_MATCH({Order Source} & '', ' Consignment$')),
       OR(
         {Fulfillment Status} = 'Pending',
         {Fulfillment Status} = 'Outsource',
