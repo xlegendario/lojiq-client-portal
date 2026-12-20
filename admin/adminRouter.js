@@ -38,6 +38,7 @@ import {
   searchFormula,
   sortFieldFor
 } from "./adminViews.js";
+import { OFFER_FIELDS, byDeadline, consignorLabel, deadlineOf, deadlineTone } from "./consignorState.js";
 import { NAME_MAX, SECTIONS, cleanFilters } from "./adminFilters.js";
 import {
   ActionError,
@@ -1148,6 +1149,34 @@ export function createAdminPortal({ usersJson, sessionSecret, airtableToken, air
     return out;
   }
 
+  // Order -> where its consignors stand. Non-fatal, like the couriers: a
+  // failed read leaves a dash. An order that has its pair needs no answer.
+  async function consignorsFor(view, records) {
+    const out = new Map();
+
+    if (!view.byDeadline) return out;
+
+    const open = records.filter((record) => !(record.fields?.["Linked Inventory Unit"] || []).length);
+
+    try {
+      const offers = await airtable.byIds(
+        TABLES.offers,
+        open.flatMap((record) => record.fields?.["Linked Seller Offers"] || []),
+        OFFER_FIELDS
+      );
+
+      for (const record of open) {
+        const ids = record.fields?.["Linked Seller Offers"] || [];
+
+        out.set(record.id, consignorLabel(record.fields || {}, ids.map((id) => offers.get(id)).filter(Boolean)));
+      }
+    } catch (err) {
+      console.error("[admin] consignors failed:", err.message);
+    }
+
+    return out;
+  }
+
   router.get("/api/admin/list", async (req, res) => {
     const view = findView(text(req.query.section), text(req.query.view));
 
@@ -1170,14 +1199,33 @@ export function createAdminPortal({ usersJson, sessionSecret, airtableToken, air
           fields: listFields(view),
           sort: sortFieldFor(view),
           // A tab that leaves rows out after reading asks for more per page.
-          pageSize: view.exclude ? 100 : PAGE_SIZE,
+          pageSize: view.exclude || view.byDeadline ? 100 : PAGE_SIZE,
           offset
         });
+
+        // A day's work, not a log: all of it, so the tightest is on top.
+        if (view.byDeadline) {
+          for (let calls = 1; page.offset && calls < 10; calls += 1) {
+            const next = await airtable.select(TABLES[view.source], {
+              formula: buildListFormula(view, filters),
+              fields: listFields(view),
+              sort: sortFieldFor(view),
+              pageSize: 100,
+              offset: page.offset
+            });
+
+            page.records.push(...next.records);
+            page.offset = next.offset;
+          }
+
+          page.records.sort(byDeadline);
+        }
 
         if (view.exclude) page.records = page.records.filter((record) => !view.exclude(record.fields || {}));
 
         const units = view.source === "queue" ? new Map() : await unitsFor(page.records);
         const couriers = await couriersFor(view, page.records, units);
+        const consignors = await consignorsFor(view, page.records);
 
         return {
           rows: page.records.map((record) => {
@@ -1186,6 +1234,14 @@ export function createAdminPortal({ usersJson, sessionSecret, airtableToken, air
             const cells = {};
 
             for (const column of view.columns) cells[column.key] = cellValue(column, fields, unit, couriers);
+
+            if (view.byDeadline) {
+              const label = consignors.get(record.id) || "";
+              const at = deadlineOf(fields);
+
+              cells.consignor = { value: label };
+              cells.deadline = { value: at === null ? "" : new Date(at).toISOString(), tone: deadlineTone(fields, label) };
+            }
 
             return {
               id: record.id,

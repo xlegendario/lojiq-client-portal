@@ -17,8 +17,11 @@
 //                              on units is the seller side. Only on Member
 //                              WTBs is the buyer's payment called Payment Status.
 
+import { ORDER_FIELDS as CONSIGNOR_ORDER_FIELDS } from "./consignorState.js";
+
 export const TABLES = {
   store: "Unfulfilled Orders Log",
+  offers: "Seller Offers",
   queue: "Pending Intake Queue",
   mwtb: "Member WTBs",
   units: "Inventory Units",
@@ -84,6 +87,9 @@ const STORE = {
     fills once a unit exists (22-11-2026).
   */
   soldFrom: col("sold_from", "Sold From", "Sold From"),
+  // Both worked out from the order and its Seller Offers: consignorState.js.
+  deadline: col("deadline", "Deadline", "", "deadline"),
+  consignor: col("consignor", "Consignor", "", "consignor"),
   // The carrier the store is asked to buy the label from, as the label
   // request embed shows it: the seller's country in Label Request Routing.
   courier: col("courier", "Preferred Courier", "Seller ID (Lookup)", "courier"),
@@ -180,6 +186,17 @@ export const PROCESSING_FORMULA = `OR(${PROCESSING_NAMED.map(
   (value) => `{Fulfillment Status} = ${formulaString(value)}`
 ).join(",")}, RIGHT(TRIM({Fulfillment Status} & ''), ${PROCESSING_SUFFIX.length}) = ${formulaString(PROCESSING_SUFFIX)})`;
 
+/*
+ * An order sold on our own stock that fell back to Outsource because no
+ * consignor delivered. The sale still stands: a marketplace fines us when it
+ * is late, and a store was promised 48 hours. "Promised Ship By" is written by
+ * the order intake on a store order that was sold on our stock.
+ *
+ * It leaves once a unit is linked, or the order is cancelled or store fulfilled.
+ */
+export const SOLD_WITHOUT_PAIR_FORMULA =
+  `AND(${anyOf("Fulfillment Status", OPEN)}, {Linked Inventory Unit} = '', OR({Marketplace} != '', {Promised Ship By} != ''))`;
+
 // "Fulfilled" to Dario and his partner means: we have a unit for it. From
 // Allocated on, whatever happens after.
 // A want-to-buy has only the first two of these.
@@ -241,8 +258,10 @@ const TABS = [
     // Between "the deal is agreed" and "a unit is ours": the client portal's
     // Processing tab, plus the marketplace and confirmation statuses of the
     // same stage so nothing drops out of sight until it is Allocated.
-    formula: PROCESSING_FORMULA,
-    columns: [...storeBase, STORE.fulfillment, STORE.soldFrom, STORE.offer, STORE.offerVat, STORE.seller]
+    formula: `OR(${PROCESSING_FORMULA}, ${SOLD_WITHOUT_PAIR_FORMULA})`,
+    // Read whole and sorted here: the deadline comes from one of two fields.
+    byDeadline: true,
+    columns: [STORE.deadline, ...storeBase, STORE.fulfillment, STORE.soldFrom, STORE.consignor, STORE.offer, STORE.offerVat, STORE.seller]
   },
   {
     key: "fulfilled", section: "store", source: "store", label: "Fulfilled",
@@ -462,6 +481,8 @@ export function fieldsFor(view) {
     if (column.link) fields.add(column.link);
     if (column.fallback) fields.add(column.fallback);
   }
+
+  if (view.byDeadline) for (const field of CONSIGNOR_ORDER_FIELDS) fields.add(field);
 
   if (view.source === "store" || view.source === "mwtb") {
     fields.add("Linked Inventory Unit");

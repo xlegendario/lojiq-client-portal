@@ -588,6 +588,8 @@
     .term-table th { color: var(--muted); font-weight: 700; }
     .term-table tr.current td { color: var(--strong); font-weight: 700; }
     .due-badge.overdue { color: var(--red); font-weight: 700; }
+    .due-badge.late { color: var(--red); font-weight: 700; }
+    .due-badge.soon { color: var(--warning); font-weight: 700; }
     .due-badge.today { color: var(--warning); font-weight: 700; }
 
     .state { padding: 40px 16px; text-align: center; color: var(--muted); }
@@ -973,6 +975,7 @@
   const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
   const money = new Intl.NumberFormat("nl-NL", { style: "currency", currency: "EUR" });
+  const deadlineFmt = new Intl.DateTimeFormat("nl-NL", { timeZone: "Europe/Amsterdam", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
   const dateFmt = new Intl.DateTimeFormat("nl-NL", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
 
   async function api(path, options = {}) {
@@ -1025,6 +1028,15 @@
       case "date": {
         const d = new Date(value);
         return isNaN(d) ? esc(value) : esc(dateFmt.format(d));
+      }
+      case "deadline": {
+        const d = new Date(value);
+        const hint = { late: "Late", soon: "Less than 24 hours left" }[cell.tone] || "";
+        return isNaN(d) ? esc(value) : `<span class="due-badge ${esc(cell.tone || "")}" title="${hint}">${esc(deadlineFmt.format(d))}</span>`;
+      }
+      case "consignor": {
+        const tone = /^(denied|refused|no reply)/i.test(value) ? "bad" : /^waiting/i.test(value) ? "wait" : "";
+        return `<span class="pill ${tone}">${esc(value)}</span>`;
       }
       case "image": return `<img class="thumb" src="${esc(value)}" alt="" loading="lazy">`;
       case "status": return `<span class="pill ${pillClass(value)}">${esc(value)}</span>`;
