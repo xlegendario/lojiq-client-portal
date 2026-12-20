@@ -59,7 +59,9 @@ import { createMolliePayoutsStore, mountMolliePayouts } from "./adminMolliePayou
 import { createPaymentsLog } from "./paymentsLog.js";
 import { createCollectiveInvoicesStore, mountCollectiveInvoices } from "./adminCollectiveInvoices.js";
 import { createLabelInvoicesStore, createSendcloud, mountLabelInvoices } from "./adminLabelInvoices.js";
-import { createPayoutFiles, createWoovinPayouts, mountWoovinPayouts } from "./woovinPayouts.js";
+import { mountMarketplacePayouts } from "./marketplacePayouts.js";
+import { createNordicPayouts } from "./nordicPayouts.js";
+import { createPayoutFiles, createWoovinPayouts } from "./woovinPayouts.js";
 import { createInboundScansStore, mountInboundScans } from "./adminInboundScans.js";
 import { createInventoryStore, mountInventory } from "./adminInventory.js";
 import { createPartnerStockStore, mountPartnerStock } from "./adminPartnerStock.js";
@@ -652,7 +654,9 @@ export function createAdminPortal({ usersJson, sessionSecret, airtableToken, air
 
   // Woovin payouts: the payout PDF in, every sale invoiced, credited or
   // cancelled, the fees as an expense and all of it settled on Kruisposten
-  // (admin/woovinPayouts.js, private/admin-woovin-payouts.html).
+  // (admin/woovinPayouts.js). Nordic Sneakers the same way, its payouts read
+  // from its API (admin/nordicPayouts.js). One page for both, the platform is
+  // picked there (private/admin-marketplace-payouts.html).
   const woovinPayouts = createWoovinPayouts({
     airtable,
     rompslomp: returnsRompslomp,
@@ -662,10 +666,27 @@ export function createAdminPortal({ usersJson, sessionSecret, airtableToken, air
     files: createPayoutFiles({ supabaseUrl, serviceKey, fetchImpl }),
     fetchImpl
   });
-  mountWoovinPayouts(router, {
-    store: woovinPayouts,
+  const nordicPayouts = createNordicPayouts({
+    airtable,
+    rompslomp: returnsRompslomp,
+    nordicKey: services.nordicKey,
+    returnsFlow: () => returns,
+    closedUntil: services.booksClosedUntil || undefined,
+    files: createPayoutFiles({
+      supabaseUrl, serviceKey, fetchImpl,
+      bucket: "nordic-payouts",
+      nameOf: (id) => `nordic-payout-${id}.pdf`,
+      numberOf: /^nordic-payout-([0-9a-f]{8})\.pdf$/
+    }),
+    fetchImpl
+  });
+  mountMarketplacePayouts(router, {
+    platforms: {
+      woovin: { label: "Woovin", store: woovinPayouts },
+      nordic: { label: "Nordic Sneakers", store: nordicPayouts }
+    },
     audit,
-    pageFile: pageFile ? path.join(path.dirname(pageFile), "admin-woovin-payouts.html") : ""
+    pageFile: pageFile ? path.join(path.dirname(pageFile), "admin-marketplace-payouts.html") : ""
   });
   // The list of payouts read once after start, so the first visit is quick.
   setTimeout(() => woovinPayouts.warm(), 30_000).unref();

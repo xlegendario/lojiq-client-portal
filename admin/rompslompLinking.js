@@ -18,7 +18,8 @@
 //        outgoing   "ORD-x" (or POFF/EXTD/MWTB/EORD) → expense
 //                   "Purchase Order ORD-x"; a Payment Note code → the units
 //                   paid with it → their one expense
-//   3. Woovin payout bank lines: booked to Kruisposten when the Kruisposten
+//        "Nordic payout #id: KC… (ORD-x)" / "Nordic payout #id: kosten payout invoice #id"
+//   3. Woovin and Nordic payout bank lines: booked to Kruisposten when the Kruisposten
 //      payments of that payout add up to the bank line.
 //
 // Everything that has a reference of ours but fails one of these checks goes
@@ -139,6 +140,16 @@ export function parseBankLine(description) {
   const returned = /Reden:/.test(d);
   const iban = d.match(/IBAN:\s*([A-Z]{2}\d{2}[A-Z0-9]+?)\s*(?=Kenmerk:|Reden:|Datum\/Tijd:|Valutadatum:|Machtiging ID:|Incassant ID:|$)/)?.[1] || "";
   return { name, about, kenmerk, iban, returned, structured: /^Naam:/.test(d) };
+}
+
+/**
+ * The Nordic Sneakers payout a bank line pays, or "" when it is not theirs:
+ * "Naam: Hendil ApSOmschrijving: Nordicsneakers payout958f091fIBAN: …"
+ */
+export function nordicPayoutOfBankLine(description) {
+  const bank = parseBankLine(description);
+  if (!/hendil/i.test(bank.name)) return "";
+  return `${bank.about} ${bank.kenmerk}`.match(/payout\s*#?([0-9a-f]{8})(?![0-9a-f])/i)?.[1]?.toLowerCase() || "";
 }
 
 /** Invoice numbers in free text: "KC202610-2280", "KC202610 2280", "KC2026102280". */
@@ -287,6 +298,7 @@ export function planLinks({ payments = [], allPayments = [], docs, lookups = {} 
   const claims = new Map();
 
   const woovinBank = [];
+  const nordicBank = [];
   // Nothing of ours to find on the line. ING is full of those (cards, PayPal,
   // GOAT) and only counts them; the Mollie account has few, so each of them
   // is on the list and nothing on that account stays open unseen (15-12-2026).
@@ -345,6 +357,13 @@ export function planLinks({ payments = [], allPayments = [], docs, lookups = {} 
         // Fee expense lines read "Woovin payout invoice #N · ORD-x · fee".
         const r = checkExpense(p, `Woovin payout invoice #${m[2]}`);
         r.target ? toLink(p, "woovin_fees", r.target) : toReview(p, r.error);
+      } else if ((m = d.match(/^Nordic payout #([0-9a-f]{8}): (KC\d{6}-\d+) \(/))) {
+        const r = checkInvoice(p, m[2]);
+        r.target ? toLink(p, "nordic_document", r.target) : toReview(p, r.error);
+      } else if ((m = d.match(/^Nordic payout #([0-9a-f]{8}): kosten payout invoice #([0-9a-f]{8})$/))) {
+        // Fee expense lines read "Nordic payout invoice #id · ORD-x · late shipment".
+        const r = checkExpense(p, `Nordic payout invoice #${m[2]}`);
+        r.target ? toLink(p, "nordic_fees", r.target) : toReview(p, r.error);
       } else if ((m = d.match(/^Mollie payout ([\d.]+): (KC\d{6}-\d+) \(/))) {
         const r = checkInvoice(p, m[2]);
         r.target ? toLink(p, "mollie_document", r.target) : toReview(p, r.error);
@@ -381,6 +400,8 @@ export function planLinks({ payments = [], allPayments = [], docs, lookups = {} 
     // ---- 3. Woovin payouts
     const woovin = /WOOVIN B\.V\./i.test(bank.name) && all.match(/Payout (\d+)/i);
     if (woovin) { woovinBank.push({ p, number: woovin[1] }); continue; }
+    const nordic = nordicPayoutOfBankLine(d);
+    if (nordic) { nordicBank.push({ p, number: nordic }); continue; }
 
     // ---- 5. Mollie payouts and the Mollie Capital loan
     const payout = /Mollie/i.test(bank.name) && d.match(/REF\s*T?(\d{6,}\.\d{4}\.\d{2})/);
@@ -519,9 +540,19 @@ export function planLinks({ payments = [], allPayments = [], docs, lookups = {} 
     const tag = `Woovin payout #${number}:`;
     const ours = allPayments.filter((x) => text(x.account_path) === KRUISPOSTEN_PATH && text(x.description).startsWith(tag));
     const sum = round2(ours.reduce((s, x) => s + Number(x.amount), 0));
-    if (!ours.length) { toReview(p, `Woovin payout #${number} is not booked yet (upload its PDF in Finance › Woovin Payouts)`); continue; }
+    if (!ours.length) { toReview(p, `Woovin payout #${number} is not booked yet (upload its PDF in Finance › Marketplace Payouts)`); continue; }
     if (cents(sum) !== cents(p.amount)) { toReview(p, `Woovin payout #${number}: Kruisposten payments add up to € ${sum.toFixed(2)}, the bank line is € ${round2(p.amount).toFixed(2)}`); continue; }
     toLink(p, "woovin_bank", { kind: "account", id: "kruisposten", number: "Kruisposten", contact: "WOOVIN B.V.", total: sum }, { reference: `Woovin payout #${number} (${ours.length} payments)` });
+  }
+
+  // ---- Nordic Sneakers bank lines: the same.
+  for (const { p, number } of nordicBank) {
+    const tag = `Nordic payout #${number}:`;
+    const ours = allPayments.filter((x) => text(x.account_path) === KRUISPOSTEN_PATH && text(x.description).startsWith(tag));
+    const sum = round2(ours.reduce((s, x) => s + Number(x.amount), 0));
+    if (!ours.length) { toReview(p, `Nordic payout #${number} is not booked yet (book it in Finance › Marketplace Payouts)`); continue; }
+    if (cents(sum) !== cents(p.amount)) { toReview(p, `Nordic payout #${number}: Kruisposten payments add up to € ${sum.toFixed(2)}, the bank line is € ${round2(p.amount).toFixed(2)}`); continue; }
+    toLink(p, "nordic_bank", { kind: "account", id: "kruisposten", number: "Kruisposten", contact: "Hendil ApS", total: sum }, { reference: `Nordic payout #${number} (${ours.length} payments)` });
   }
 
   // ---- Mollie payout bank lines: the payout's Kruisposten payments have to add up.

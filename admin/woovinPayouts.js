@@ -37,9 +37,7 @@
 // credits by the Returns flow's reference, the expense by its line text, the
 // Voorraadcorrectie and the Kruisposten payments by their description.
 
-import express from "express";
 import crypto from "crypto";
-import fs from "fs";
 import zlib from "zlib";
 
 import { creditInvoiceBody } from "./externalSalesInvoicing.js";
@@ -737,8 +735,9 @@ const paymentText = (plan, s, document) =>
 export const PDF_BUCKET = "woovin-payouts";
 export const pdfName = (number) => `payout-invoice-${String(number).replace(/\D/g, "")}.pdf`;
 
-export function createPayoutFiles({ supabaseUrl, serviceKey, fetchImpl = fetch }) {
-  const storage = createPrivateStorage({ supabaseUrl, serviceKey, bucket: PDF_BUCKET, fetchImpl });
+// Another platform's payouts: its own bucket, and what its numbers look like.
+export function createPayoutFiles({ supabaseUrl, serviceKey, fetchImpl = fetch, bucket = PDF_BUCKET, nameOf = pdfName, numberOf = /^payout-invoice-(\d+)\.pdf$/ }) {
+  const storage = createPrivateStorage({ supabaseUrl, serviceKey, bucket, fetchImpl });
   const base = text(supabaseUrl).replace(/\/$/, "");
   const headers = { apikey: serviceKey, Authorization: `Bearer ${serviceKey}`, "Content-Type": "application/json" };
 
@@ -746,7 +745,7 @@ export function createPayoutFiles({ supabaseUrl, serviceKey, fetchImpl = fetch }
     const response = await fetchImpl(`${base}/storage/v1/bucket`, {
       method: "POST",
       headers,
-      body: JSON.stringify({ id: PDF_BUCKET, name: PDF_BUCKET, public: false }),
+      body: JSON.stringify({ id: bucket, name: bucket, public: false }),
       signal: AbortSignal.timeout(30_000)
     });
     const body = await response.text().catch(() => "");
@@ -755,17 +754,17 @@ export function createPayoutFiles({ supabaseUrl, serviceKey, fetchImpl = fetch }
 
   async function save(number, buffer) {
     try {
-      return await storage.upload(pdfName(number), buffer);
+      return await storage.upload(nameOf(number), buffer);
     } catch (err) {
       if (!/not.?found|404|400/i.test(err.message)) throw err;
       await makeBucket();
-      return storage.upload(pdfName(number), buffer);
+      return storage.upload(nameOf(number), buffer);
     }
   }
 
   // The payout numbers that have their PDF here.
   async function numbers() {
-    const response = await fetchImpl(`${base}/storage/v1/object/list/${PDF_BUCKET}`, {
+    const response = await fetchImpl(`${base}/storage/v1/object/list/${bucket}`, {
       method: "POST",
       headers,
       body: JSON.stringify({ prefix: "", limit: 1000, offset: 0 }),
@@ -773,10 +772,10 @@ export function createPayoutFiles({ supabaseUrl, serviceKey, fetchImpl = fetch }
     });
     if (!response.ok) return new Set();
     const rows = await response.json().catch(() => []);
-    return new Set((Array.isArray(rows) ? rows : []).map((r) => text(r.name).match(/^payout-invoice-(\d+)\.pdf$/)?.[1]).filter(Boolean));
+    return new Set((Array.isArray(rows) ? rows : []).map((r) => text(r.name).match(numberOf)?.[1]).filter(Boolean));
   }
 
-  return { configured: storage.configured, save, numbers, download: (number) => storage.download(pdfName(number)) };
+  return { configured: storage.configured, save, numbers, download: (number) => storage.download(nameOf(number)) };
 }
 
 export function createWoovinPayouts({ airtable, rompslomp, fetchImpl = fetch, woovinToken = "", woovinBase = "https://woovin.com/api/v1", returnsFlow = () => null, closedUntil = BOOKS_CLOSED_UNTIL, now = () => new Date(), pause = (ms) => new Promise((r) => setTimeout(r, ms)), files = null }) {
@@ -1204,72 +1203,4 @@ export function createWoovinPayouts({ airtable, rompslomp, fetchImpl = fetch, wo
   }
 
   return { preview, book, status, overview, warm, pdf, jobs };
-}
-
-/* ---------------- routes ---------------- */
-
-export function mountWoovinPayouts(router, { store, audit, pageFile }) {
-  const page = pageFile && fs.existsSync(pageFile) ? fs.readFileSync(pageFile, "utf8") : "";
-  const pdf = express.raw({ type: ["application/pdf", "application/octet-stream"], limit: "8mb" });
-
-  const send = (res, err) => {
-    const status = Number(err?.status) || 500;
-    if (status >= 500) console.error("[admin woovin payouts]", err.message);
-    res.status(status).json({ error: err instanceof WoovinPayoutError || status < 500 ? err.message : `Woovin payouts failed: ${err.message}` });
-  };
-
-  router.get(["/admin/woovin-payouts", "/admin/woovin-payouts/"], (req, res) => {
-    res.set("Cache-Control", "no-store");
-    res.set("X-Robots-Tag", "noindex, nofollow");
-    res.type("html").send(page);
-  });
-
-  router.post("/api/admin/woovin-payouts/preview", pdf, async (req, res) => {
-    try {
-      res.json(await store.preview(req.body));
-    } catch (err) {
-      send(res, err);
-    }
-  });
-
-  router.post("/api/admin/woovin-payouts/book", pdf, async (req, res) => {
-    try {
-      const job = store.book(req.body, { by: req.admin?.name || req.admin?.email || "" });
-      job.promise.then(() => audit?.record({
-        actor: req.admin,
-        action: job.state === "done" ? "woovin_payout_booked" : "woovin_payout_failed",
-        source: "woovin_payouts",
-        label: `Woovin payout #${job.number}`,
-        details: { log: job.log, todos: job.todos, error: job.error }
-      }).catch(() => {}));
-      res.json(store.status(job.id));
-    } catch (err) {
-      send(res, err);
-    }
-  });
-
-  router.get("/api/admin/woovin-payouts/overview", async (req, res) => {
-    try {
-      res.json(await store.overview({ fresh: req.query.fresh === "1" }));
-    } catch (err) {
-      send(res, err);
-    }
-  });
-
-  router.get("/api/admin/woovin-payouts/pdf", async (req, res) => {
-    try {
-      const { filename, pdf } = await store.pdf(req.query.n);
-      res.type("application/pdf").set("Content-Disposition", `inline; filename="${filename}"`).send(pdf);
-    } catch (err) {
-      send(res, err);
-    }
-  });
-
-  router.get("/api/admin/woovin-payouts/status", (req, res) => {
-    try {
-      res.json(store.status(req.query.job));
-    } catch (err) {
-      send(res, err);
-    }
-  });
 }

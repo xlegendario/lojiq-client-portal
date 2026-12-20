@@ -263,7 +263,7 @@ function mollieReview(sync) {
 }
 
 const WEB_ACCOUNT = { Kruisposten: "kruisposten", ING: "bank-zakelijk-ing", Mollie: "bank-zakelijk-mollie" };
-const RULE_ORDER = ["kruispost_sales", "kruispost_purchase", "woovin_document", "woovin_fees", "bank_invoice", "sneakerask", "bank_expense", "bank_payment_note", "bank_payment_note_bulk", "woovin_bank", "own_transfer", "mollie_document", "mollie_account", "mollie_capital_loan", "mollie_bank"];
+const RULE_ORDER = ["kruispost_sales", "kruispost_purchase", "woovin_document", "woovin_fees", "nordic_document", "nordic_fees", "bank_invoice", "sneakerask", "bank_expense", "bank_payment_note", "bank_payment_note_bulk", "woovin_bank", "nordic_bank", "own_transfer", "mollie_document", "mollie_account", "mollie_capital_loan", "mollie_bank"];
 
 /** What to type into the payments search to find this payment back. */
 export function searchFor(row) {

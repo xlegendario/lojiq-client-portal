@@ -251,6 +251,8 @@ const adminPortal = createAdminPortal({
     invoiceReplyTo: EXTERNAL_INVOICE_REPLY_TO,
     // Woovin payouts check every row against Woovin itself (read-only).
     woovinToken: process.env.WOOVIN_API_TOKEN || "",
+    // Nordic Sneakers payouts and their invoices come from its Seller API (read-only).
+    nordicKey: process.env.NORDIC_API_KEY || "",
     // Label invoices check every label with Sendcloud (read-only).
     sendcloudPublicKey: process.env.SENDCLOUD_PUBLIC_KEY || "",
     sendcloudSecretKey: process.env.SENDCLOUD_SECRET_KEY || "",

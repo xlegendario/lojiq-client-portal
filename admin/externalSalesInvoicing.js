@@ -489,9 +489,9 @@ export function createRompslomp({ token, companyId = "1296508534", fetchImpl = f
         body: { payment: { amount: Number(amount).toFixed(2), description, account_id: accountId, account_path: accountPath, paid_at: paidAt } }
       }))?.payment;
     },
-    async invoicesOfContact(contactId) {
+    async invoicesOfContact(contactId, pages = 5) {
       const out = [];
-      for (let page = 1; page <= 5; page++) {
+      for (let page = 1; page <= pages; page++) {
         const params = new URLSearchParams({ selection: "all", "search[contact_id]": String(contactId), page: String(page), per_page: "100" });
         const rows = (await call(`/sales_invoices?${params}`))?.sales_invoices || [];
         out.push(...rows);
