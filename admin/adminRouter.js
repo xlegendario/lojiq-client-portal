@@ -38,7 +38,7 @@ import {
   searchFormula,
   sortFieldFor
 } from "./adminViews.js";
-import { OFFER_FIELDS, byDeadline, consignorLabel, deadlineOf, deadlineTone } from "./consignorState.js";
+import { OFFER_FIELDS, consignorLabel, deadlineOf, deadlineTone } from "./consignorState.js";
 import { NAME_MAX, SECTIONS, cleanFilters } from "./adminFilters.js";
 import {
   ActionError,
@@ -1154,7 +1154,7 @@ export function createAdminPortal({ usersJson, sessionSecret, airtableToken, air
   async function consignorsFor(view, records) {
     const out = new Map();
 
-    if (!view.byDeadline) return out;
+    if (!view.consignors) return out;
 
     const open = records.filter((record) => !(record.fields?.["Linked Inventory Unit"] || []).length);
 
@@ -1199,27 +1199,9 @@ export function createAdminPortal({ usersJson, sessionSecret, airtableToken, air
           fields: listFields(view),
           sort: sortFieldFor(view),
           // A tab that leaves rows out after reading asks for more per page.
-          pageSize: view.exclude || view.byDeadline ? 100 : PAGE_SIZE,
+          pageSize: view.exclude ? 100 : PAGE_SIZE,
           offset
         });
-
-        // A day's work, not a log: all of it, so the tightest is on top.
-        if (view.byDeadline) {
-          for (let calls = 1; page.offset && calls < 10; calls += 1) {
-            const next = await airtable.select(TABLES[view.source], {
-              formula: buildListFormula(view, filters),
-              fields: listFields(view),
-              sort: sortFieldFor(view),
-              pageSize: 100,
-              offset: page.offset
-            });
-
-            page.records.push(...next.records);
-            page.offset = next.offset;
-          }
-
-          page.records.sort(byDeadline);
-        }
 
         if (view.exclude) page.records = page.records.filter((record) => !view.exclude(record.fields || {}));
 
@@ -1235,7 +1217,7 @@ export function createAdminPortal({ usersJson, sessionSecret, airtableToken, air
 
             for (const column of view.columns) cells[column.key] = cellValue(column, fields, unit, couriers);
 
-            if (view.byDeadline) {
+            if (view.consignors) {
               const label = consignors.get(record.id) || "";
               const at = deadlineOf(fields);
 

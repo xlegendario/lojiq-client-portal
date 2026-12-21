@@ -259,9 +259,9 @@ const TABS = [
     // Processing tab, plus the marketplace and confirmation statuses of the
     // same stage so nothing drops out of sight until it is Allocated.
     formula: `OR(${PROCESSING_FORMULA}, ${SOLD_WITHOUT_PAIR_FORMULA})`,
-    // Read whole and sorted here: the deadline comes from one of two fields.
-    byDeadline: true,
-    columns: [STORE.deadline, ...storeBase, STORE.fulfillment, STORE.soldFrom, STORE.consignor, STORE.offer, STORE.offerVat, STORE.seller]
+    // Sorted on Order Date like every tab; Deadline and Consignor are just columns (21-12-2026).
+    consignors: true,
+    columns: [...storeBase, STORE.fulfillment, STORE.deadline, STORE.soldFrom, STORE.consignor, STORE.offer, STORE.offerVat, STORE.seller]
   },
   {
     key: "fulfilled", section: "store", source: "store", label: "Fulfilled",
@@ -482,7 +482,7 @@ export function fieldsFor(view) {
     if (column.fallback) fields.add(column.fallback);
   }
 
-  if (view.byDeadline) for (const field of CONSIGNOR_ORDER_FIELDS) fields.add(field);
+  if (view.consignors) for (const field of CONSIGNOR_ORDER_FIELDS) fields.add(field);
 
   if (view.source === "store" || view.source === "mwtb") {
     fields.add("Linked Inventory Unit");
