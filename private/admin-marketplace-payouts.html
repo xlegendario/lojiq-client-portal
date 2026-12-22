@@ -585,7 +585,7 @@
 
       const dash = '<span class="dash">—</span>';
       // Newest first to look at; booking goes oldest first.
-      $("overviewRows").innerHTML = rows.length ? (own ? [...rows].reverse() : rows).map((p) => {
+      $("overviewRows").innerHTML = rows.length ? [...rows].reverse().map((p) => {
         const [label, tone] = STATUS[p.status] || ["?", ""];
         const next = p.number === data.next;
         const busy = state.busy || state.queue.some((i) => i.state === "checking" || i.state === "waiting");
