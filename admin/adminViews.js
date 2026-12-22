@@ -192,10 +192,19 @@ export const PROCESSING_FORMULA = `OR(${PROCESSING_NAMED.map(
  * is late, and a store was promised 48 hours. "Promised Ship By" is written by
  * the order intake on a store order that was sold on our stock.
  *
- * It leaves once a unit is linked, or the order is cancelled or store fulfilled.
+ * A store order only counts once the store accepted our offer, or when there
+ * was none: while the offer waits at the store, no consignor owes us a reply.
+ *
+ * It leaves once a unit is linked, the order is cancelled or store fulfilled,
+ * or after two weeks: past that nobody is hunting for it any more (Dario,
+ * 22-12-2026).
  */
+export const PROCESSING_DAYS = 14;
+
 export const SOLD_WITHOUT_PAIR_FORMULA =
-  `AND(${anyOf("Fulfillment Status", OPEN)}, {Linked Inventory Unit} = '', OR({Marketplace} != '', {Promised Ship By} != ''))`;
+  `AND(${anyOf("Fulfillment Status", OPEN)}, {Linked Inventory Unit} = '', ` +
+  `IS_AFTER({Order Date}, DATEADD(NOW(), -${PROCESSING_DAYS}, 'days')), ` +
+  `OR({Marketplace} != '', AND({Promised Ship By} != '', OR({Offer To Store} = BLANK(), {Offer Accepted?}))))`;
 
 // "Fulfilled" to Dario and his partner means: we have a unit for it. From
 // Allocated on, whatever happens after.
