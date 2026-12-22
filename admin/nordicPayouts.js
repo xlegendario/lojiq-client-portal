@@ -308,7 +308,10 @@ export function planNordicPayout({ payout, orders = new Map(), units = new Map()
   if (cents(Math.abs(onPaper - payout.total)) > cents(ROUNDING_MAX)) problems.push(`The rows add up to ${euro(onPaper)}, the invoice says ${euro(payout.total)}.`);
   if (!payout.date) problems.push("The issue date could not be read.");
 
-  if (!bank) problems.push(`The money is not on the bank yet (${euro(payout.total)}, "Nordicsneakers payout ${payout.number}"). It can be booked once it is.`);
+  // Not on the bank yet: the invoices and the fees are booked now and stay
+  // open, so Open Payments keeps them as not paid. Booking it again once the
+  // money is in makes the Kruisposten payments (Dario, 22-12-2026).
+  if (!bank) warnings.push(`Not on the bank yet (${euro(payout.total)}, "Nordicsneakers payout ${payout.number}"): the invoices and the fee expense are booked now and stay open. Book it again once the money is in; that makes the Kruisposten payments.`);
   else if (cents(Math.abs(bank.amount - payout.total)) > cents(ROUNDING_MAX)) problems.push(`The bank line is ${euro(bank.amount)}, the invoice says ${euro(payout.total)}.`);
 
   // What the bank rounded goes on the fee expense, so Kruisposten ends on zero.
@@ -316,13 +319,15 @@ export function planNordicPayout({ payout, orders = new Map(), units = new Map()
   const rounding = round2(sales - credits - fees - received);
   const feesBooked = expense ? round2(expense.total) : fees ? round2(fees + rounding) : 0;
   const difference = round2(sales - credits - feesBooked - received);
-  if (expense && cents(difference)) problems.push(`The fee expense for #${payout.number} is in Rompslomp at ${euro(expense.total)}, it should be ${euro(fees + rounding)}.`);
+  // An expense booked before the money came has no bank rounding on it.
+  if (expense && cents(difference) && bank && cents(Math.abs(difference)) <= cents(ROUNDING_MAX)) warnings.push(`The bank rounded ${euro(Math.abs(difference))} that is not on the fee expense: book it on Kruisposten by hand, the linking script leaves this bank line.`);
+  else if (expense && cents(difference)) problems.push(`The fee expense for #${payout.number} is in Rompslomp at ${euro(expense.total)}, it should be ${euro(fees + rounding)}.`);
   else if (cents(difference) && bank) warnings.push(`The bank line is ${euro(Math.abs(difference))} off and there are no fees to put that on: book the difference on Kruisposten by hand, the linking script leaves this bank line.`);
 
   const expenseDate = payout.date && payout.date > closedUntil ? payout.date : today;
   for (const r of rows) for (const p of r.problems) problems.push(`${r.order_id || r.ref || "?"}: ${p}`);
 
-  const settle = [
+  const settle = !bank ? [] : [
     ...rows.filter((r) => r.kind === "sale" || r.kind === "correction").map((r) => ({ ref: r.ref, kind: r.kind, amount: round2(r.kruispost), order_id: r.order_id })),
     ...(feesBooked ? [{ ref: "", kind: "fees", amount: -feesBooked, order_id: "" }] : [])
   ];
@@ -350,7 +355,10 @@ export function planNordicPayout({ payout, orders = new Map(), units = new Map()
     expense: expense ? { id: expense.id, number: expense.invoice_number, total: Number(expense.total), date: expense.date } : null,
     expense_date: expenseDate,
     settle,
+    awaiting_bank: !bank,
     payments_done: [...paymentsDone.keys()],
+    nothing_to_do: rows.every((r) => (r.kind !== "sale" || r.invoice) && (r.kind !== "correction" || r.credit)) &&
+      (Boolean(expense) || !cents(feesBooked)) && settle.every((s) => paymentsDone.has(paymentText({ tag }, s, s.kind === "sale" ? rows.find((r) => r.kind === "sale" && r.ref === s.ref)?.invoice?.number : rows.find((r) => r.kind === "correction" && r.ref === s.ref)?.credit?.number))),
     problems,
     warnings,
     bookable: problems.length === 0
@@ -359,14 +367,14 @@ export function planNordicPayout({ payout, orders = new Map(), units = new Map()
 
 /* ---------------- Rompslomp bodies ---------------- */
 
-export function nordicInvoiceBody({ row, contact }) {
+export function nordicInvoiceBody({ row, contact, payoutNumber = "" }) {
   const route = planFor(row.new_invoice.vat_type);
   return {
     sales_invoice: {
       date: row.new_invoice.date,
       due_date: plusDays(row.new_invoice.date, 7),
       payment_method: "pay_transfer",
-      description: `${row.order_id} (Nordic ${row.ref})`,
+      description: `${row.order_id} (Nordic ${row.ref}${payoutNumber ? `, payout #${payoutNumber}` : ""})`,
       contact_id: contact.id,
       currency: "eur",
       currency_exchange_rate: "1.0",
@@ -593,7 +601,7 @@ export function createNordicPayouts({ airtable, rompslomp, fetchImpl = fetch, no
 
     const payouts = new Map();
     const of = (number) => {
-      if (!payouts.has(number)) payouts.set(number, { number, date: "", amount: null, orders: 0, bank: null, bank_date: "", bank_booked: false, payments: 0, settled: 0, invoices: 0, open_invoices: 0 });
+      if (!payouts.has(number)) payouts.set(number, { number, date: "", amount: null, orders: 0, bank: null, bank_date: "", bank_booked: false, payments: 0, settled: 0, invoices: 0, open_invoices: 0, booked: 0, booked_open: 0 });
       return payouts.get(number);
     };
 
@@ -628,15 +636,27 @@ export function createNordicPayouts({ airtable, rompslomp, fetchImpl = fetch, no
       }
     }
 
+    // Invoices booked before the money came carry their payout in the description.
+    for (const invoice of invoices.values()) {
+      const number = text(invoice.description).match(/payout #([0-9a-f]{8})\)/)?.[1];
+      if (!number || isCredit(invoice)) continue;
+      const row = of(number);
+      row.booked += 1;
+      if (cents(invoice.open_amount)) row.booked_open += 1;
+    }
+
     const today = todayIn(now());
     const list = [...payouts.values()]
       .sort((a, b) => a.date.localeCompare(b.date) || a.number.localeCompare(b.number))
       .map((row) => ({
         ...row,
         pdf: hasApi || pdfsHere.has(row.number),
+        // Nordic's transfer takes a day or two; after three it is late.
+        late: row.bank === null && plusDays(row.date || today, 3) < today,
+        invoices: row.invoices || row.booked,
+        open_invoices: row.invoices ? row.open_invoices : row.booked_open,
         status: row.bank === null
-          // Nordic's transfer takes a day or two; after three it is late.
-          ? (plusDays(row.date || today, 3) < today ? "late" : "on_its_way")
+          ? (row.booked ? (plusDays(row.date || today, 3) < today ? "booked_late" : "booked_unpaid") : plusDays(row.date || today, 3) < today ? "late" : "on_its_way")
           : !row.payments || cents(row.settled) !== cents(row.bank)
             ? (row.payments || !row.bank_booked ? "to_book" : "by_hand")
             : !row.bank_booked ? "bank_line" : row.open_invoices ? "link" : "done"
@@ -646,6 +666,8 @@ export function createNordicPayouts({ airtable, rompslomp, fetchImpl = fetch, no
       since: NORDIC_OVERVIEW_FROM,
       payouts: list,
       next: list.find((r) => r.status === "to_book")?.number || "",
+      // Payouts not on the bank and not booked yet: they can be booked already.
+      unbooked: list.filter((r) => ["late", "on_its_way"].includes(r.status)).map((r) => r.number),
       api: hasApi,
       note: Array.isArray(listed) ? "" : listed.error || "Nordic's payouts could not be read.",
       at: now().toISOString()
@@ -696,7 +718,7 @@ export function createNordicPayouts({ airtable, rompslomp, fetchImpl = fetch, no
         }
       } else if (row.kind === "sale") {
         let invoice = await rompslomp.findInvoice(row.record_id);
-        if (!invoice) invoice = await rompslomp.createInvoice(nordicInvoiceBody({ row, contact }));
+        if (!invoice) invoice = await rompslomp.createInvoice(nordicInvoiceBody({ row, contact, payoutNumber: plan.number }));
         if (invoice.status !== "published" || !invoice.invoice_number) invoice = await rompslomp.publishInvoice(invoice.id);
         if (cents(invoice.price_with_vat) !== cents(row.price)) {
           throw new PayoutError(`${invoice.invoice_number} came out at ${euro(invoice.price_with_vat)}, Nordic paid ${euro(row.price)}. Stopped before paying it.`, 502);
@@ -760,6 +782,11 @@ export function createNordicPayouts({ airtable, rompslomp, fetchImpl = fetch, no
       if (cents(total) !== cents(plan.totals.fees_booked)) {
         throw new PayoutError(`The fee expense came out at ${euro(total)}, it should be ${euro(plan.totals.fees_booked)}. Correct or delete it in Rompslomp, then book this payout again.`, 502);
       }
+    }
+
+    if (plan.awaiting_bank) {
+      log(`Not on the bank yet: no Kruisposten payments. The invoices stay open until this payout is booked again with its money in.`);
+      return plan;
     }
 
     job.step = "Kruisposten";

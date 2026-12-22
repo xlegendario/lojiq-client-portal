@@ -323,8 +323,12 @@ function services() {
   return { airtable, rompslomp, writes, invoices, journals, expenses, payments, records };
 }
 
+const woovinBank = (n, amount) => ({ id: 999, amount: String(amount), paid_at: "2026-10-30T00:00:00.000+01:00", account_path: "activa.liquid_assets.bank_zakelijk_ing_custom", description: `Naam: WOOVIN B.V.Omschrijving: Payout ${n} - UNIONAmsterdam` });
+const ours = (s, n) => s.payments.filter((p) => p.description.startsWith(`Woovin payout #${n}:`));
+
 test("booking makes every document once, settles them on Kruisposten, and a second run adds nothing", async () => {
   const s = services();
+  s.payments.push(woovinBank("7333", 1323.69));
   const store = createWoovinPayouts({ airtable: s.airtable, rompslomp: s.rompslomp, now: () => new Date("2026-11-12T10:00:00Z"), pause: async () => {} });
 
   const job = store.book(samplePdf(), { by: "test" });
@@ -337,10 +341,10 @@ test("booking makes every document once, settles them on Kruisposten, and a seco
   assert.equal(s.expenses.length, 1);
   assert.equal(s.expenses[0].attachment, undefined);
 
-  const sum = round(s.payments.reduce((t, p) => t + Number(p.amount), 0));
+  const sum = round(ours(s, "7333").reduce((t, p) => t + Number(p.amount), 0));
   assert.equal(sum, 1323.69);
-  assert.equal(s.payments.length, 3);
-  assert.ok(s.payments.every((p) => p.accountId === 950141831 && p.description.startsWith("Woovin payout #7333:")));
+  assert.equal(ours(s, "7333").length, 3);
+  assert.ok(ours(s, "7333").every((p) => p.accountId === 950141831));
 
   const order2 = s.records.find((r) => r.id === "recAAAAAAAAAAAA0002").fields;
   assert.equal(order2["Bookkeeping Status"], "Invoiced");
@@ -356,7 +360,46 @@ test("booking makes every document once, settles them on Kruisposten, and a seco
   assert.equal(s.invoices.length, 2);
   assert.equal(s.journals.length, 2);
   assert.equal(s.expenses.length, 1);
-  assert.equal(s.payments.length, 3);
+  assert.equal(ours(s, "7333").length, 3);
+});
+
+test("a Woovin payout not on the bank: invoices and fees now and open, the payments once the money is in", async () => {
+  const s = services();
+  const store = createWoovinPayouts({ airtable: s.airtable, rompslomp: s.rompslomp, now: () => new Date("2026-11-12T10:00:00Z"), pause: async () => {} });
+
+  const plan = await store.preview(samplePdf());
+  assert.equal(plan.awaiting_bank, true);
+  assert.deepEqual(plan.problems, []);
+  assert.match(plan.warnings.join(), /Not on the bank yet/);
+
+  const job = store.book(samplePdf());
+  await job.promise;
+  assert.equal(job.state, "done", job.error);
+  assert.equal(s.invoices.length, 2);
+  assert.equal(s.expenses.length, 1);
+  assert.equal(s.payments.length, 0);
+  assert.ok(s.invoices.every((i) => / payout #7333\)$/.test(i.description)));
+
+  const o = await store.overview({ fresh: true });
+  const row = o.payouts.find((p) => p.number === "7333");
+  assert.equal(row.status, "booked_unpaid");
+  assert.equal(row.open_invoices, 2);
+
+  s.payments.push(woovinBank("7333", 1323.69));
+  const again = store.book(samplePdf());
+  await again.promise;
+  assert.equal(again.state, "done", again.error);
+  assert.equal(s.invoices.length, 2);
+  assert.equal(s.expenses.length, 1);
+  assert.equal(ours(s, "7333").length, 3);
+  assert.equal(round(ours(s, "7333").reduce((t, p) => t + Number(p.amount), 0)), 1323.69);
+});
+
+test("a Woovin bank line of another amount stops the booking", async () => {
+  const s = services();
+  s.payments.push(woovinBank("7333", 1300));
+  const store = createWoovinPayouts({ airtable: s.airtable, rompslomp: s.rompslomp, pause: async () => {} });
+  assert.match((await store.preview(samplePdf())).problems.join(), /bank line is € 1300,00/);
 });
 
 test("a payout with a problem is not booked at all", async () => {

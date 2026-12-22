@@ -531,14 +531,14 @@
         number: (name) => (String(name).match(/(\d{4,})/) || [])[1] || "",
         order: (a, b) => Number(a.number || 0) - Number(b.number || 0),
         fetches: false,
-        intro: 'Drop one or more Woovin "Payout invoice" PDFs here. Every row is checked against Airtable, the Woovin API and Rompslomp first; nothing is booked until you press Book. Booking makes the sales invoices (with their Voorraadcorrectie), the credits, Woovin\'s fee expense, and one Kruisposten payment per document. Several at once are booked one after the other, oldest first.'
+        intro: 'Drop one or more Woovin "Payout invoice" PDFs here. Every row is checked against Airtable, the Woovin API and Rompslomp first; nothing is booked until you press Book. Booking makes the sales invoices (with their Voorraadcorrectie), the credits, Woovin\'s fee expense, and one Kruisposten payment per document. A payout whose money is not in yet can be booked already: its invoices and fee expense stay open, and booking it again once the money is in (Check in the list) makes the payments. Several at once are booked one after the other, oldest first.'
       },
       nordic: {
         name: "Nordic Sneakers",
         number: (name) => (String(name).toLowerCase().match(/(?:^|[^0-9a-f])([0-9a-f]{8})(?![0-9a-f])/) || [])[1] || "",
         order: (a, b) => String(a.plan?.date || a.date || "").localeCompare(String(b.plan?.date || b.date || "")),
         fetches: true,
-        intro: "Nordic pays on Mondays, one transfer per invoice: margin pairs and VAT 0% pairs apart. The invoices are read from Nordic itself, so there is nothing to upload. A payout can be booked once its money is on the bank. Booking makes the sales invoices (with their Voorraadcorrectie), the credits for accepted returns, one expense with Nordic's fees (no VAT), and one Kruisposten payment per document."
+        intro: "Nordic pays on Mondays, one transfer per invoice: margin pairs and VAT 0% pairs apart. The invoices are read from Nordic itself, so there is nothing to upload. Booking makes the sales invoices (with their Voorraadcorrectie), the credits for accepted returns, one expense with Nordic's fees (no VAT), and one Kruisposten payment per document. A payout whose money is not in yet can be booked already: its invoices and fees stay open, and booking it again once the money is in makes the payments."
       }
     };
 
@@ -553,6 +553,8 @@
       late: ["Not paid, late", "bad"],
       to_upload: ["Paid · upload the PDF", "wait"],
       to_book: ["Paid · to book", "wait"],
+      booked_unpaid: ["Booked · not paid yet", "wait"],
+      booked_late: ["Booked · not paid, late", "bad"],
       by_hand: ["Paid · bank line booked by hand", ""],
       bank_line: ["Booked · waits for the linking script", "move"],
       link: ["Booked · waits for the linking script", "move"],
@@ -564,8 +566,8 @@
     function drawOverview() {
       const data = overviewData;
       const own = P().fetches;
-      $("overviewHead").innerHTML = `<tr><th>Payout</th>${own ? '<th>Invoice date</th><th class="money">Orders</th><th class="money">Invoice</th>' : ""}<th>On the bank</th><th class="money">Received</th><th>Status</th><th class="money">On Kruisposten</th><th>Invoices still open</th><th>PDF</th>${own ? "<th></th>" : ""}</tr>`;
-      const span = own ? 11 : 7;
+      $("overviewHead").innerHTML = `<tr><th>Payout</th>${own ? '<th>Invoice date</th><th class="money">Orders</th><th class="money">Invoice</th>' : ""}<th>On the bank</th><th class="money">Received</th><th>Status</th><th class="money">On Kruisposten</th><th>Invoices still open</th><th>PDF</th><th></th></tr>`;
+      const span = own ? 11 : 8;
       $("overviewTotals").hidden = !data || !own;
       if (!data) {
         $("overviewRows").innerHTML = `<tr><td class="empty" colspan="${span}">Loading…</td></tr>`;
@@ -597,9 +599,9 @@
             <td class="money">${p.bank === null ? '<span class="dash">not on the bank</span>' : esc(money(p.bank))}</td>
             <td><span class="pill ${tone}">${esc(label)}</span></td>
             <td class="money">${p.payments ? `${esc(money(p.settled))} <span class="sub">(${p.payments})</span>` : dash}</td>
-            <td>${p.payments ? (p.open_invoices ? `${p.open_invoices} of ${p.invoices}` : `none of ${p.invoices}`) : dash}</td>
+            <td>${p.invoices ? (p.open_invoices ? `${p.open_invoices} of ${p.invoices}` : `none of ${p.invoices}`) : dash}</td>
             <td>${p.pdf ? `<a href="${base()}/pdf?n=${encodeURIComponent(p.number)}" target="_blank" rel="noopener">open</a>` : dash}</td>
-            ${own ? `<td>${p.pdf ? `<button class="btn" type="button" data-check="${esc(p.number)}" ${busy ? "disabled" : ""}>Check</button>` : ""}</td>` : ""}
+            <td>${p.pdf && (own || p.status === "to_book") ? `<button class="btn" type="button" data-check="${esc(p.number)}" ${busy ? "disabled" : ""}>Check</button>` : ""}</td>
           </tr>`;
       }).join("") : `<tr><td class="empty" colspan="${span}">No ${esc(P().name)} payouts found.</td></tr>`;
     }
@@ -614,7 +616,7 @@
         const time = data.at ? new Date(data.at).toLocaleTimeString("nl-NL", { hour: "2-digit", minute: "2-digit" }) : "";
         const fetches = P().fetches && data.api;
         $("nextUp").textContent = data.next && !fetches ? `Next to upload: payout #${data.next}` : "";
-        const ready = (data.payouts || []).filter((p) => p.status === "to_book").length;
+        const ready = (data.payouts || []).filter((p) => p.status === "to_book" && (fetches || p.pdf)).length;
         $("overviewNote").textContent = [
           data.note,
           data.next
@@ -622,7 +624,7 @@
             : "Every paid payout is booked here.",
           time ? `as of ${time}${data.refreshing ? ", updating…" : ""}` : ""
         ].filter(Boolean).join(" · ");
-        $("checkAllBtn").hidden = !(fetches && ready);
+        $("checkAllBtn").hidden = !ready;
         $("checkAllBtn").textContent = `Check the ${ready} to book`;
         // An older list was shown while a new one is read: show that one when it is in.
         if (data.refreshing) setTimeout(() => { if (at === platform) loadOverview(); }, 15000);
@@ -640,7 +642,7 @@
     });
 
     $("checkAllBtn").addEventListener("click", () => {
-      checkPayouts((overviewData?.payouts || []).filter((p) => p.status === "to_book").map((p) => p.number));
+      checkPayouts((overviewData?.payouts || []).filter((p) => p.status === "to_book" && (P().fetches || p.pdf)).map((p) => p.number));
     });
 
     /* ---------------- the payouts dropped ---------------- */
@@ -670,7 +672,7 @@
 
     const isPdf = (file) => /\.pdf$/i.test(file.name) || file.type === "application/pdf";
     const byNumber = (a, b) => P().order(a, b);
-    const bookedAlready = (p) => p.counts.new_invoices === 0 && (p.payments_done || []).length >= p.settle.length;
+    const bookedAlready = (p) => typeof p.nothing_to_do === "boolean" ? p.nothing_to_do : p.counts.new_invoices === 0 && (p.payments_done || []).length >= p.settle.length;
     const toBook = () => state.queue.filter((i) => i.state === "ready");
 
     function showStatus(html, tone = "") {
@@ -779,7 +781,7 @@
         : item.state === "already"
           ? "Everything of this payout is in Rompslomp already; booking it again only adds what is missing."
           : p.bookable
-            ? `${c.new_invoices} invoice${c.new_invoices === 1 ? "" : "s"}, ${c.corrections} credit${c.corrections === 1 ? "" : "s"}, ${feeWords(p, "no new expense", "the fee expense")} and ${p.settle.length} Kruisposten payments of together ${money(t.settled)}.`
+            ? `${c.new_invoices} invoice${c.new_invoices === 1 ? "" : "s"}, ${c.corrections} credit${c.corrections === 1 ? "" : "s"}, ${feeWords(p, "no new expense", "the fee expense")}${p.awaiting_bank ? `. No Kruisposten payments yet: the money is not on the bank, so the invoices stay open; book it again once it is.` : ` and ${p.settle.length} Kruisposten payments of together ${money(t.settled)}.`}`
             : "Fix the problems above first; nothing is booked while the payout does not add up.";
     }
 
@@ -928,7 +930,9 @@
         `Book ${P().name} payout #${p.number}?\n\n` +
         `${p.counts.new_invoices} new sales invoice${p.counts.new_invoices === 1 ? "" : "s"} with Voorraadcorrectie, ` +
         `${p.counts.corrections} credit${p.counts.corrections === 1 ? "" : "s"}, ${feeWords(p, "no new fee expense", `a fee expense of ${money(p.totals.fees)}`)}, ` +
-        `and ${p.settle.length} Kruisposten payments adding up to the bank line of ${money(p.totals.bank)}.\n\n` +
+        (p.awaiting_bank
+          ? `and no Kruisposten payments: the money (${money(p.totals.bank)}) is not on the bank yet, so the invoices stay open. Book it again once it is.\n\n`
+          : `and ${p.settle.length} Kruisposten payments adding up to the bank line of ${money(p.totals.bank)}.\n\n`) +
         "The invoices are final in Rompslomp once made."
       );
       if (ok) bookItems([item]);
@@ -943,7 +947,8 @@
       const ok = confirm(
         `Book ${items.length} ${P().name} payouts: ${items.map((i) => `#${i.number}`).join(", ")}?\n\n` +
         `${invoices} new sales invoice${invoices === 1 ? "" : "s"}, ${credits} credit${credits === 1 ? "" : "s"}, the fee expenses and the Kruisposten payments, ` +
-        `together the bank lines of ${money(bank)}. Oldest first; it stops at the first one that goes wrong.\n\n` +
+        `together ${money(bank)}. Oldest first; it stops at the first one that goes wrong.\n\n` +
+        (items.some((i) => i.plan.awaiting_bank) ? `Not on the bank yet, so booked without payments (they stay open): ${items.filter((i) => i.plan.awaiting_bank).map((i) => `#${i.number}`).join(", ")}.\n\n` : "") +
         "The invoices are final in Rompslomp once made."
       );
       if (ok) bookItems(items);

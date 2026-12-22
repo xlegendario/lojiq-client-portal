@@ -412,6 +412,13 @@ function apiCheck(row, data) {
 
 const isCredit = (invoice) => Number(invoice?.price_with_vat) < 0;
 
+// Woovin's bank line for a payout ("WOOVIN B.V. … Payout 7519"): its number, or "".
+export function isWoovinBankLine(p) {
+  const description = text(p?.description);
+  if (!/WOOVIN B\.V\./i.test(description) || !/bank/i.test(text(p?.account_path))) return "";
+  return description.match(/Payout (\d+)/i)?.[1] || "";
+}
+
 /*
  * The plan for one payout. Pure, so it can be read and tested without any
  * of the services:
@@ -422,8 +429,12 @@ const isCredit = (invoice) => Number(invoice?.price_with_vat) < 0;
  *   api        Map ref → Woovin order data, or { error }
  *   expense    the fee expense already in Rompslomp, or null
  *   payments   Kruisposten payments already made for this payout
+ *   bankLine   Woovin's bank line for it { amount, date }, null when the money
+ *              is not in yet: then the invoices and the fee expense are booked
+ *              and stay open, and booking it again later makes the payments.
+ *              Left out, the payments are made as before.
  */
-export function planPayout({ payout, orders = new Map(), units = new Map(), invoices = [], api = new Map(), expense = null, payments = [], closedUntil = BOOKS_CLOSED_UNTIL, today = todayIn() }) {
+export function planPayout({ payout, orders = new Map(), units = new Map(), invoices = [], api = new Map(), expense = null, payments = [], bankLine, closedUntil = BOOKS_CLOSED_UNTIL, today = todayIn() }) {
   const problems = [];
   const warnings = [];
   const tag = `Woovin payout #${payout.number}`;
@@ -584,8 +595,12 @@ export function planPayout({ payout, orders = new Map(), units = new Map(), invo
 
   for (const r of rows) for (const p of r.problems) problems.push(`${r.order_id || r.ref}: ${p}`);
 
+  const awaitingBank = bankLine === null;
+  if (awaitingBank) warnings.push(`Not on the bank yet (${euro(bank)}, "Payout ${payout.number}" from Woovin): the invoices and the fee expense are booked now and stay open. Book it again once the money is in; that makes the Kruisposten payments.`);
+  else if (bankLine && Math.abs(Number(bankLine.amount) - bank) > 0.025) problems.push(`The bank line is ${euro(bankLine.amount)}, the payout is ${euro(bank)}.`);
+
   // The Kruisposten payments, in the order they are made.
-  const settle = [
+  const settle = awaitingBank ? [] : [
     ...rows.filter((r) => r.kind === "sale" || r.kind === "correction").map((r) => ({ ref: r.ref, kind: r.kind, amount: round2(r.kruispost), order_id: r.order_id })),
     { ref: "", kind: "fees", amount: -feesBooked, order_id: "" }
   ];
@@ -612,7 +627,11 @@ export function planPayout({ payout, orders = new Map(), units = new Map(), invo
     expense: expense ? { id: expense.id, number: expense.invoice_number, total: Number(expense.total), date: expense.date } : null,
     expense_date: expenseDate,
     settle,
+    awaiting_bank: awaitingBank,
+    received: bankLine ? text(bankLine.date) : bankLine === null ? "" : undefined,
     payments_done: [...paymentsDone.keys()],
+    nothing_to_do: rows.every((r) => (r.kind !== "sale" || r.invoice) && (r.kind !== "correction" || r.credit)) &&
+      Boolean(expense) && settle.length <= paymentsDone.size,
     problems,
     warnings,
     bookable: problems.length === 0
@@ -621,7 +640,7 @@ export function planPayout({ payout, orders = new Map(), units = new Map(), invo
 
 /* ---------------- Rompslomp bodies ---------------- */
 
-export function salesInvoiceBody({ row, contactId = WOOVIN_CUSTOMER }) {
+export function salesInvoiceBody({ row, contactId = WOOVIN_CUSTOMER, payoutNumber = "" }) {
   const route = invoicePlan({ vatType: row.new_invoice.vat_type, storeCountry: "Netherlands", clientCountry: "Netherlands" });
   const price = route.vatTypeId === VAT_HIGH.id ? (row.price / 1.21).toFixed(5) : row.price.toFixed(2);
   const line = {
@@ -642,7 +661,7 @@ export function salesInvoiceBody({ row, contactId = WOOVIN_CUSTOMER }) {
       date: row.new_invoice.date,
       due_date: plusDays(row.new_invoice.date, 7),
       payment_method: "pay_transfer",
-      description: `${row.order_id} (Woovin ${row.ref})`,
+      description: `${row.order_id} (Woovin ${row.ref}${payoutNumber ? `, payout #${payoutNumber}` : ""})`,
       contact_id: contactId,
       currency: "eur",
       currency_exchange_rate: "1.0",
@@ -848,14 +867,18 @@ export function createWoovinPayouts({ airtable, rompslomp, fetchImpl = fetch, wo
    * (page 9 of them on 13-11-2026) as soon as enough newer ones came in, and
    * would have made them twice.
    */
-  async function paymentsOf(tag, date) {
+  async function paymentsOf(tag, date, number = "") {
     const until = plusDays(date || todayIn(now()), -3);
     const out = [];
+    let bankLine = null;
     for (let page = 1; page <= 200; page++) {
       const rows = (await rompslomp.read(`/payments?page=${page}&per_page=100`))?.payments || [];
       out.push(...rows.filter((p) => text(p.description).startsWith(`${tag}:`)));
+      const line = number && rows.find((p) => isWoovinBankLine(p) === String(number));
+      if (line && !bankLine) bankLine = { amount: round2(Number(line.amount)), date: text(line.paid_at).slice(0, 10) };
       if (rows.length < 100 || text(rows.at(-1)?.paid_at).slice(0, 10) < until) break;
     }
+    out.bankLine = bankLine;
     return out;
   }
 
@@ -893,10 +916,10 @@ export function createWoovinPayouts({ airtable, rompslomp, fetchImpl = fetch, wo
       rompslomp.invoicesOfContact(WOOVIN_CUSTOMER),
       woovinOrders(),
       feeExpenseOf(payout),
-      paymentsOf(`Woovin payout #${payout.number}`, payout.date),
+      paymentsOf(`Woovin payout #${payout.number}`, payout.date, payout.number),
       keep()
     ]);
-    const plan = planPayout({ payout, orders, units, invoices, api, expense, payments, closedUntil, today: todayIn(now()) });
+    const plan = planPayout({ payout, orders, units, invoices, api, expense, payments, bankLine: payments.bankLine, closedUntil, today: todayIn(now()) });
     if (notKept) plan.warnings.push(notKept);
     if (!text(woovinToken)) plan.warnings.unshift("WOOVIN_API_TOKEN is not set on this service: the rows were not checked against the Woovin API.");
     return { payout, plan, invoices };
@@ -946,7 +969,8 @@ export function createWoovinPayouts({ airtable, rompslomp, fetchImpl = fetch, wo
   function asBooked(row) {
     const plan = bookedHere.get(String(row.number))?.plan;
     if (!plan || row.payments) return row;
-    const documents = plan.settle.filter((s) => s.kind !== "fees").length;
+    const documents = plan.rows.filter((r) => r.kind === "sale").length;
+    if (plan.awaiting_bank) return row.bank === null ? { ...row, date: row.date || plan.date, booked: documents, invoices: documents, open_invoices: documents, status: "booked_unpaid" } : { ...row, status: "to_book" };
     return { ...row, payments: plan.settle.length, settled: plan.totals.settled, invoices: documents, open_invoices: documents, status: row.bank_booked ? "link" : "bank_line" };
   }
 
@@ -989,9 +1013,19 @@ export function createWoovinPayouts({ airtable, rompslomp, fetchImpl = fetch, wo
     const invoices = new Map(invoiceRows.map((i) => [text(i.invoice_number), i]));
     const payouts = new Map();
     const of = (number) => {
-      if (!payouts.has(number)) payouts.set(number, { number, date: "", bank: null, bank_booked: false, payments: 0, settled: 0, open_invoices: 0, invoices: 0 });
+      if (!payouts.has(number)) payouts.set(number, { number, date: "", bank: null, bank_booked: false, payments: 0, settled: 0, open_invoices: 0, invoices: 0, booked: 0, booked_open: 0 });
       return payouts.get(number);
     };
+
+    // Invoices booked before the money came carry their payout in the description.
+    for (const invoice of invoices.values()) {
+      const number = text(invoice.description).match(/payout #(\d+)\)/)?.[1];
+      if (!number || isCredit(invoice) || text(invoice.date) < since) continue;
+      const row = of(number);
+      row.booked += 1;
+      if (Number(invoice.open_amount) > 0.005) row.booked_open += 1;
+      if (!row.date) row.date = text(invoice.date);
+    }
 
     for (const p of all) {
       if (text(p.paid_at).slice(0, 10) < since) continue;
@@ -1009,9 +1043,9 @@ export function createWoovinPayouts({ airtable, rompslomp, fetchImpl = fetch, wo
         if (!row.date) row.date = text(p.paid_at).slice(0, 10);
         continue;
       }
-      const bank = /WOOVIN B\.V\./i.test(description) && /bank/i.test(text(p.account_path)) && description.match(/Payout (\d+)/i);
+      const bank = isWoovinBankLine(p);
       if (bank) {
-        const row = of(bank[1]);
+        const row = of(bank);
         row.bank = round2(Number(p.amount));
         row.date = text(p.paid_at).slice(0, 10);
         row.bank_booked = !unbooked.has(String(p.id));
@@ -1020,7 +1054,11 @@ export function createWoovinPayouts({ airtable, rompslomp, fetchImpl = fetch, wo
 
     const fresh = [...payouts.values()].map((row) => ({
       ...row,
-      status: !row.payments ? "to_upload" : !row.bank_booked ? "bank_line" : row.open_invoices ? "link" : "done"
+      invoices: row.invoices || row.booked,
+      open_invoices: row.invoices ? row.open_invoices : row.booked_open,
+      status: row.bank === null && !row.payments ? "booked_unpaid"
+        : !row.payments ? (row.booked ? "to_book" : "to_upload")
+        : !row.bank_booked ? "bank_line" : row.open_invoices ? "link" : "done"
     }));
     // A payout that was done before the window of this read stays as it was.
     const kept = previous.filter((r) => r.status === "done" && !payouts.has(r.number));
@@ -1076,7 +1114,7 @@ export function createWoovinPayouts({ airtable, rompslomp, fetchImpl = fetch, wo
         }
       } else if (row.kind === "sale") {
         let invoice = await rompslomp.findInvoice(row.record_id);
-        if (!invoice) invoice = await rompslomp.createInvoice(salesInvoiceBody({ row }));
+        if (!invoice) invoice = await rompslomp.createInvoice(salesInvoiceBody({ row, payoutNumber: plan.number }));
         if (invoice.status !== "published" || !invoice.invoice_number) invoice = await rompslomp.publishInvoice(invoice.id);
         if (Math.abs(Number(invoice.price_with_vat) - row.price) > 0.005) {
           throw new WoovinPayoutError(`${invoice.invoice_number} came out at ${euro(invoice.price_with_vat)}, Woovin paid ${euro(row.price)}. Stopped before paying it.`, 502);
@@ -1143,6 +1181,11 @@ export function createWoovinPayouts({ airtable, rompslomp, fetchImpl = fetch, wo
       log(`Fee expense ${expense.number || expense.id} was there already.`);
     }
 
+    if (plan.awaiting_bank) {
+      log("Not on the bank yet: no Kruisposten payments. The invoices stay open until this payout is booked again with its money in.");
+      return plan;
+    }
+
     // Kruisposten: one payment per document.
     job.step = "Kruisposten";
     const done = new Set((await paymentsOf(plan.tag, plan.date)).map((p) => text(p.description)));
@@ -1159,7 +1202,7 @@ export function createWoovinPayouts({ airtable, rompslomp, fetchImpl = fetch, wo
     log(`${made} Kruisposten payment${made === 1 ? "" : "s"} (${plan.settle.length} in all), together ${euro(plan.totals.settled)}.`);
 
     todos.unshift(
-      `In Rompslomp, book the ING line of ${euro(plan.totals.bank)} from Woovin (around ${plan.date}) to Kruisposten.`,
+      `In Rompslomp, book the ING line of ${euro(plan.totals.bank)} from Woovin (${plan.received || `around ${plan.date}`}) to Kruisposten.`,
       `Then link the ${plan.settle.length} Kruisposten payments "${plan.tag}: …" each to its invoice, credit or the fee expense.`
     );
     if (plan.totals.difference) todos.push(`Kruisposten keeps ${euro(-plan.totals.difference)} of rounding from this payout: book it as afrondingsverschil.`);
@@ -1202,5 +1245,11 @@ export function createWoovinPayouts({ airtable, rompslomp, fetchImpl = fetch, wo
     }
   }
 
-  return { preview, book, status, overview, warm, pdf, jobs };
+  // The kept PDF, so a payout booked before its money came can be checked and
+  // booked again from the list without dropping it.
+  async function fetchPdf(number) {
+    return (await pdf(number)).pdf;
+  }
+
+  return { preview, book, status, overview, warm, pdf, fetchPdf, jobs };
 }

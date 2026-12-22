@@ -97,8 +97,16 @@ test("a cent the bank rounded goes on the fees", () => {
   assert.equal(nordicFeeExpenseBody({ plan }).expense.invoice_lines.at(-1).price_per_unit, "-0.01");
 });
 
-test("not bookable: no money yet, another amount, the wrong VAT, an unknown order", () => {
-  assert.match(planOf({ bank: null }).problems.join(), /not on the bank yet/);
+test("no money yet: bookable, without the Kruisposten payments", () => {
+  const plan = planOf({ bank: null });
+  assert.deepEqual(plan.problems, []);
+  assert.equal(plan.awaiting_bank, true);
+  assert.deepEqual(plan.settle, []);
+  assert.match(plan.warnings.join(), /Not on the bank yet .* stay open/);
+  assert.equal(plan.nothing_to_do, false);
+});
+
+test("not bookable: another amount, the wrong VAT, an unknown order", () => {
   assert.match(planOf({ bank: { amount: 1100, date: "2026-12-15" } }).problems.join(), /bank line is/);
   assert.match(planOf({ units: units("Margin") }).problems.join(), /Our pair is Margin, Nordic invoiced it as VAT 0%/);
   assert.match(planOf({ orders: new Map() }).problems.join(), /No Nordic Sneakers order in Airtable has number NS12088/);
@@ -133,7 +141,7 @@ function services({ payments = [bankLine] } = {}) {
     async getContact(id) { return { id, vat_number: "DK44560518", is_supplier: false }; },
     async updateContact(id, body) { db.contacts.push([id, body]); },
     async findInvoice(ref) { return db.invoices.find((i) => i.api_reference === ref) || null; },
-    async createInvoice({ sales_invoice: s }) { const i = { id: ++n, status: "concept", api_reference: s.api_reference, date: s.date, price_with_vat: s.invoice_lines[0].price_per_unit, open_amount: s.invoice_lines[0].price_per_unit }; db.invoices.push(i); return i; },
+    async createInvoice({ sales_invoice: s }) { const i = { id: ++n, status: "concept", api_reference: s.api_reference, description: s.description, date: s.date, price_with_vat: s.invoice_lines[0].price_per_unit, open_amount: s.invoice_lines[0].price_per_unit }; db.invoices.push(i); return i; },
     async publishInvoice(id) { const i = db.invoices.find((x) => x.id === id); i.status = "published"; i.invoice_number = `KC202612-${id}`; return i; },
     async createJournal({ journal_entry: j }) { const made = { id: ++n, ...j }; db.journals.push(made); return made; },
     async createExpense({ expense }) { const e = { id: ++n, ...expense, invoice_lines: expense.invoice_lines.map((l) => ({ ...l, price_without_vat: l.price_per_unit })) }; db.expenses.push(e); return e; },
@@ -177,13 +185,35 @@ test("booking makes every document once, also when it is done again", async () =
   assert.equal(row.status, "bank_line"); // the bank line itself is still unbooked
 });
 
-test("a payout that is not on the bank is not booked", async () => {
+test("a payout not on the bank: invoices and fees now and open, the payments once the money is in", async () => {
   const { db, store } = services({ payments: [] });
   const job = store.book(PDF);
   await job.promise;
-  assert.equal(job.state, "failed");
-  assert.match(job.error, /not on the bank yet/);
-  assert.equal(db.invoices.length, 0);
+  assert.equal(job.state, "done", job.error);
+  assert.equal(db.invoices.length, 2);
+  assert.equal(db.expenses.length, 1);
+  assert.ok(db.invoices.every((i) => i.description.endsWith(`, payout #${ID})`)));
+  assert.equal(db.payments.length, 0);
+  assert.match(job.log.at(-1), /no Kruisposten payments/);
+
+  // The list shows it booked and not paid, its invoices open.
+  const [row] = (await store.overview({ fresh: true })).payouts;
+  assert.match(row.status, /^booked_(unpaid|late)$/);
+  assert.equal(row.invoices, 2);
+  assert.equal(row.open_invoices, 2);
+
+  // The money comes: booking again only makes the payments.
+  db.payments.push(bankLine);
+  const again = store.book(PDF);
+  await again.promise;
+  assert.equal(again.state, "done", again.error);
+  assert.equal(db.invoices.length, 2);
+  assert.equal(db.expenses.length, 1);
+  const made = db.payments.filter((p) => p.description.startsWith(`Nordic payout #${ID}:`));
+  assert.equal(made.length, 3);
+  assert.equal(Math.round(made.reduce((s, p) => s + Number(p.amount), 0) * 100), 115322);
+  const [paid] = (await store.overview({ fresh: true })).payouts;
+  assert.equal(paid.status, "bank_line");
 });
 
 test("the bank line names its payout, and waits until it is booked", () => {
