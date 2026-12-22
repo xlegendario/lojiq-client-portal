@@ -2618,6 +2618,7 @@ body.kc-dialog-open {
               <!-- Only on the Inventory tab; loadOrders shows and hides it. -->
               <button id="stockAddBtn" class="table-btn" type="button" style="display:none;" title="Add a pair">Add pair</button>
               <button id="stockCsvBtn" class="table-btn" type="button" style="display:none;" title="Import a CSV">Import CSV</button>
+              <button id="stockHolidayBtn" class="table-btn" type="button" style="display:none;" title="Pause your consignment while you are away">Holiday mode</button>
 
               <div id="tableCount" class="table-count">0 Orders</div>
               <button id="refreshBtn" class="refresh-btn" type="button" title="Refresh current view">↻</button>
@@ -3046,6 +3047,13 @@ document.addEventListener("click", (event) => {
   if (what === "add-cancel") stockModal("addStockModal", false);
   if (what === "add-submit") submitAddStock();
 
+  if (what === "holiday-cancel") stockModal("holidayModal", false);
+  if (what === "holiday-save") saveHolidayMode(holidayFromInput().value, holidayUntilInput().value);
+
+  // Back early. Clearing both dates is the whole of it, so nobody has to
+  // work out what to type to undo a holiday.
+  if (what === "holiday-clear") saveHolidayMode("", "");
+
   if (what === "add-row") {
     document.getElementById("addStockRows").insertAdjacentHTML("beforeend", stockRowHtml());
   }
@@ -3270,6 +3278,72 @@ function stockRowHtml() {
       <button type="button" class="stock-drop" data-stock="drop-row" aria-label="Remove this size" title="Remove">&times;</button>
     </div>
   `;
+}
+
+/*
+ * Holiday mode: the days this store's consignment is paused.
+ *
+ * The dates live on its seller record at Kickz Caviar, which is where the
+ * marketplaces, the store push and the offer rounds all read them - so this
+ * screen and the Kickz Caviar dashboard are two doors to one setting rather
+ * than two settings to keep in step.
+ */
+const holidayFromInput = () => document.getElementById("holidayFrom");
+const holidayUntilInput = () => document.getElementById("holidayUntil");
+
+function showHolidayMode(data) {
+  holidayFromInput().value = data?.from || "";
+  holidayUntilInput().value = data?.until || "";
+
+  const error = document.getElementById("holidayError");
+
+  error.textContent = data?.away
+    ? `Holiday mode is on${data.until ? ` until ${data.until}` : ""}. Nothing of yours is listed and nobody will ask you to ship.`
+    : "";
+}
+
+async function openHolidayMode() {
+  document.getElementById("holidayError").textContent = "";
+  stockModal("holidayModal", true);
+
+  const store = JSON.parse(localStorage.getItem("lojiq_merchant") || "null");
+
+  try {
+    const response = await fetch(`/api/consignment/holiday?merchant_id=${encodeURIComponent(store?.id || "")}`);
+    const data = await response.json();
+
+    if (!response.ok) throw new Error(data.error || "Could not read your holiday dates");
+
+    showHolidayMode(data);
+  } catch (err) {
+    document.getElementById("holidayError").textContent = err.message;
+  }
+}
+
+async function saveHolidayMode(from, until) {
+  const error = document.getElementById("holidayError");
+
+  error.textContent = "";
+
+  const store = JSON.parse(localStorage.getItem("lojiq_merchant") || "null");
+
+  try {
+    const response = await fetch("/api/consignment/holiday", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ merchant_id: store?.id || "", from, until })
+    });
+
+    const data = await response.json();
+
+    if (!response.ok) throw new Error(data.error || "Could not save your holiday dates");
+
+    showHolidayMode(data);
+
+    if (!data.away) stockModal("holidayModal", false);
+  } catch (err) {
+    error.textContent = err.message;
+  }
 }
 
 function openAddStock() {
@@ -6114,8 +6188,16 @@ function amountForButton(rawValue) {
       const addBtn = document.getElementById("stockAddBtn");
       const csvBtn = document.getElementById("stockCsvBtn");
 
+      const holidayBtn = document.getElementById("stockHolidayBtn");
+
       if (addBtn) addBtn.style.display = onStock ? "inline-flex" : "none";
       if (csvBtn) csvBtn.style.display = onStock ? "inline-flex" : "none";
+      if (holidayBtn) holidayBtn.style.display = onStock ? "inline-flex" : "none";
+
+      if (holidayBtn && !holidayBtn.dataset.bound) {
+        holidayBtn.dataset.bound = "1";
+        holidayBtn.addEventListener("click", openHolidayMode);
+      }
 
       // Asked once on arrival; it starts polling itself if a job is running.
       if (onStock) {
@@ -7948,6 +8030,37 @@ function amountForButton(rawValue) {
       `;
     });
   </script>
+<!-- Holiday mode. Two dates, and the pause ends itself: a store that comes
+     back on the 3rd should not have to remember to switch anything off. -->
+<div class="stock-modal" id="holidayModal">
+  <div class="stock-card">
+    <h2>Holiday mode</h2>
+    <p class="sub">
+      Going away? Give us the days and we stop listing your pairs and stop asking
+      you to confirm one. Your stock stays exactly as it is, and you are back by
+      yourself the day after the last day.
+    </p>
+
+    <label class="stock-field">
+      <span>First day away</span>
+      <input id="holidayFrom" type="date">
+    </label>
+
+    <label class="stock-field">
+      <span>Last day away</span>
+      <input id="holidayUntil" type="date">
+    </label>
+
+    <div class="stock-actions">
+      <button type="button" class="table-btn" data-stock="holiday-cancel">Cancel</button>
+      <button type="button" class="table-btn" data-stock="holiday-clear">I am back now</button>
+      <button type="button" class="table-btn" data-stock="holiday-save">Save</button>
+    </div>
+
+    <p class="stock-error" id="holidayError"></p>
+  </div>
+</div>
+
 <!-- Add Stock. One style code, one VAT type, and a row per size - the same
      shape as the Kickz Caviar dashboard, because a consignor there adds a
      product and its sizes together rather than one pair at a time. -->

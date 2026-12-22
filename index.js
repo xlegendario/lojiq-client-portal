@@ -5677,6 +5677,57 @@ for (const action of ["confirm", "deny"]) {
  * are wrong before anything is sent, instead of finding out from a summary
  * afterwards.
  */
+/*
+ * Holiday mode: the days this store's consignment is paused.
+ *
+ * Its pairs are not listed anywhere and nobody asks it to confirm one,
+ * from the first day up to and including the last, and the day after the
+ * last it is back on its own. The stock itself is untouched, so it can
+ * still add, edit and remove while it is away.
+ *
+ * Kickz Caviar keeps the dates, on the same two fields its own dashboard
+ * writes, because the services that read them read one place. The seller
+ * record comes off the signed-in merchant as everywhere else here, so a
+ * store cannot pause anybody but itself.
+ */
+app.get("/api/consignment/holiday", async (req, res) => {
+  try {
+    const buyer = await consignorFor(req, res);
+    if (!buyer) return;
+
+    res.json(await kickzGet("/api/consignment/holiday", {
+      seller_record_id: buyer.record_id
+    }));
+  } catch (err) {
+    console.error("Consignment holiday read failed:", err.message);
+
+    res.status(err.status || 500).json({
+      error: err.message || "Failed to read your holiday dates",
+      ...(err.payload || {})
+    });
+  }
+});
+
+app.post("/api/consignment/holiday", async (req, res) => {
+  try {
+    const buyer = await consignorFor(req, res);
+    if (!buyer) return;
+
+    res.json(await kickzPost("/api/consignment/holiday", {
+      seller_record_id: buyer.record_id,
+      from: asText(req.body?.from),
+      until: asText(req.body?.until)
+    }));
+  } catch (err) {
+    console.error("Consignment holiday save failed:", err.message);
+
+    res.status(err.status || 500).json({
+      error: err.message || "Failed to save your holiday dates",
+      ...(err.payload || {})
+    });
+  }
+});
+
 app.post("/api/consignment/inventory/add", async (req, res) => {
   try {
     const buyer = await consignorFor(req, res);
