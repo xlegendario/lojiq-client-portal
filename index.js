@@ -394,10 +394,20 @@ app.get("/api/invoices/:recordId", async (req, res) => {
       return res.status(400).send("Unknown order.");
     }
 
+    // .find() resolves a record id across the whole base, so a Member WTB id
+    // comes back from this call too, with its own fields. That is how the two
+    // are told apart: a want-to-buy carries "Member WTB ID", and its owner is
+    // the buyer's seller record - the same test the Member WTB payment uses.
     const order = await airtable(AIRTABLE_UNFULFILLED_ORDERS_LOG_TABLE).find(recordId).catch(() => null);
     const f = order?.fields || {};
+    const isMemberWtb = Boolean(displayValue(f["Member WTB ID"]));
 
-    if (!order || asText(displayValue(f["Store Name"])) !== asText(merchant.store_name)) {
+    const ownedByMerchant = isMemberWtb
+      ? (merchant.seller_ids || []).some((sellerId) =>
+          sellerId && [].concat(f["Buyer Seller Record ID"] || []).join(",").includes(sellerId))
+      : asText(displayValue(f["Store Name"])) === asText(merchant.store_name);
+
+    if (!order || !ownedByMerchant) {
       return res.status(404).send("No invoice found for this order.");
     }
 
@@ -421,7 +431,7 @@ app.get("/api/invoices/:recordId", async (req, res) => {
       return res.status(502).send("The invoice could not be loaded. Try again in a minute.");
     }
 
-    const name = `Invoice ${asText(f["Rompslomp Invoice Number"]) || asText(f["Order ID"])}.pdf`.replace(/[^\w .-]/g, "");
+    const name = `Invoice ${asText(f["Rompslomp Invoice Number"]) || asText(f["Order ID"]) || asText(f["Member WTB ID"])}.pdf`.replace(/[^\w .-]/g, "");
 
     res.set("Content-Type", "application/pdf");
     res.set("Content-Disposition", `inline; filename="${name}"`);
@@ -1345,6 +1355,10 @@ function mapMemberWtbRecord(record, view, offerDates = new Map(), couriers = new
     vat: moneyValue(f["Buying VAT Amount"]),
     invoice_price: moneyValue(f["Invoice Price"]),
     invoice_status: displayValue(f["Payment Status"]),
+    // Same two keys as a store order, so the INVOICE button shows for a
+    // want-to-buy as well; /api/invoices/:id checks the buyer first.
+    has_invoice: Boolean(displayValue(f["Rompslomp Invoice ID"])),
+    invoice_number: displayValue(f["Rompslomp Invoice Number"]),
     payment_link: displayValue(f["Payment Link"]),
     mollie_payment_id: displayValue(f["Mollie Payment ID"]),
     // FIXED - this read "Payment Confirmed At" while everything that marks a
