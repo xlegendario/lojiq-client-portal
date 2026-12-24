@@ -121,6 +121,90 @@ test("an edit works out the deal's shipping status again from its parcels", asyn
 });
 
 
+/*
+  Delivered by hand.
+
+  The carrier's scan is the usual way in and cannot always happen: a pair
+  handed over, a carrier we do not track, a parcel never scanned. The date
+  is what a consignor's payout term counts from, so a deal that cannot
+  reach delivered is a consignor who is never due.
+*/
+function overFakeSupabase(tables) {
+  const db = fakeDb(tables);
+
+  // Just enough of PostgREST's shape for the store to talk to fakeDb.
+  const fetchImpl = async (url, { method = "GET", body } = {}) => {
+    const path = String(url).split("/rest/v1/")[1];
+    const fields = body ? JSON.parse(body) : null;
+
+    const out = method === "GET" ? await db.get(path)
+      : method === "PATCH" ? await db.patch(path, fields)
+      : method === "POST" ? await db.insert(path.split("?")[0], fields)
+      : await db.remove(path);
+
+    return new Response(JSON.stringify(out ?? null), { status: 200 });
+  };
+
+  return { db, fetchImpl };
+}
+
+test("a deal can be marked delivered by hand, once", async () => {
+  const { createExternalSalesStore } = await import("../admin/adminExternalSales.js");
+
+  const { db, fetchImpl } = overFakeSupabase({
+    external_sales: [{
+      id: "90000000-0000-4000-8000-000000000090", deal_number: 90, payment_status: "paid",
+      shipping_status: "shipped", shipped_at: "2026-12-20T10:00:00.000Z", delivered_at: null
+    }],
+    shipments: [{ id: "p1", external_sale_id: "90000000-0000-4000-8000-000000000090", tracking_number: "1ZAAA111" }]
+  });
+
+  const store = createExternalSalesStore({
+    airtable: {}, supabaseUrl: "https://db.test", serviceKey: "k", callWms: null, fetchImpl
+  });
+
+  await store.markDelivered("90000000-0000-4000-8000-000000000090");
+
+  const [sale] = db.tables.external_sales;
+
+  assert.equal(sale.shipping_status, "delivered");
+  assert.ok(sale.delivered_at, "the date the payout term counts from");
+  assert.equal(sale.shipped_at, "2026-12-20T10:00:00.000Z", "the day it really left is left alone");
+
+  await assert.rejects(store.markDelivered("90000000-0000-4000-8000-000000000090"), /already delivered/);
+});
+
+test("delivered implies shipped, and a cancelled deal arrives nowhere", async () => {
+  const { createExternalSalesStore } = await import("../admin/adminExternalSales.js");
+
+  // Never shipped: a pair handed over has no parcel and no stamp.
+  const handed = overFakeSupabase({
+    external_sales: [{ id: "91000000-0000-4000-8000-000000000091", deal_number: 91, payment_status: "paid", shipping_status: "pending", shipped_at: null, delivered_at: null }],
+    shipments: []
+  });
+
+  await createExternalSalesStore({
+    airtable: {}, supabaseUrl: "https://db.test", serviceKey: "k", callWms: null, fetchImpl: handed.fetchImpl
+  }).markDelivered("91000000-0000-4000-8000-000000000091");
+
+  const [sale] = handed.db.tables.external_sales;
+
+  assert.equal(sale.shipping_status, "delivered");
+  assert.ok(sale.shipped_at, "it cannot have arrived without leaving");
+
+  const dead = overFakeSupabase({
+    external_sales: [{ id: "92000000-0000-4000-8000-000000000092", deal_number: 92, payment_status: "cancelled", shipping_status: "cancelled", shipped_at: null, delivered_at: null }],
+    shipments: []
+  });
+
+  await assert.rejects(
+    createExternalSalesStore({
+      airtable: {}, supabaseUrl: "https://db.test", serviceKey: "k", callWms: null, fetchImpl: dead.fetchImpl
+    }).markDelivered("92000000-0000-4000-8000-000000000092"),
+    /cancelled/
+  );
+});
+
 test("the next step follows the work: invoice, label, Pack & Ship, money", async () => {
   const { nextStep } = await import("../admin/adminExternalSales.js");
   const base = { payment_status: "pending", shipping_status: "pending", bookkeeping_status: "invoiced", total_selling_price: 1690.5, sale_date: "2026-09-18" };

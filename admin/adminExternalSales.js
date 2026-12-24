@@ -572,6 +572,42 @@ export function createExternalSalesStore({ airtable, supabaseUrl, serviceKey, ca
   }
 
   /*
+   * Delivered, by hand.
+   *
+   * The carrier's scan does this on its own and stays the usual way in.
+   * It cannot when there is nothing to scan: a pair handed over at the
+   * door, a carrier we do not track, a parcel that arrived while its
+   * tracking never moved. Until now the deal sat on "shipped" for good.
+   *
+   * The date is not decoration - a consignor's payout term counts from
+   * it (admin/payoutDue.js), so a deal that is stuck short of delivered
+   * is a consignor who is never due.
+   *
+   * Delivered implies shipped. A deal that never got its shipped stamp
+   * gets one now, rather than arriving without having left.
+   */
+  async function markDelivered(id) {
+    const sale = await saleById(id);
+
+    if (sale.shipping_status === "cancelled") throw new ExternalSalesError("This deal is cancelled.");
+    if (sale.shipping_status === "delivered") throw new ExternalSalesError("This deal is already delivered.");
+
+    return edits.edit(sale, async (fresh) => {
+      // edit() runs these one at a time and puts the status back together
+      // afterwards, where delivered is one of the two it never undoes.
+      if (fresh.shipping_status === "delivered" || fresh.shipping_status === "cancelled") return;
+
+      const now = new Date().toISOString();
+
+      await db.patch(`external_sales?id=eq.${fresh.id}`, {
+        shipping_status: "delivered",
+        delivered_at: now,
+        ...(text(fresh.shipped_at) ? {} : { shipped_at: now })
+      });
+    });
+  }
+
+  /*
    * A note on a deal. Kept as its own row rather than one field, so two
    * people working on a deal write under each other instead of over each
    * other, and what was said stays said.
@@ -1069,6 +1105,7 @@ export function createExternalSalesStore({ airtable, supabaseUrl, serviceKey, ca
     setParcelTracking,
     removeParcel,
     markShipped,
+    markDelivered,
     addNote,
     setBookkeeping,
     setPairPrices,
@@ -1479,6 +1516,9 @@ export function mountExternalSales(router, { store, audit, pageFile, internalSec
       if (req.body?.mark_shipped) {
         await store.markShipped(id);
         details = { shipping_status: { from: before.shipping_status, to: "shipped" } };
+      } else if (req.body?.mark_delivered) {
+        await store.markDelivered(id);
+        details = { shipping_status: { from: before.shipping_status, to: "delivered" } };
       } else if (req.body?.note !== undefined) {
         const note = await store.addNote(id, req.body.note, req.admin?.name || req.admin?.email);
         details = { note: text(note?.body).slice(0, 200) };

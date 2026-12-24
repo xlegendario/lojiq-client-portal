@@ -2893,6 +2893,13 @@
         s.bookkeeping_status === "invoiced" && ["resend", "Resend invoice"],
         !shipped && ["shipped", "Mark as shipped"],
         /*
+          The carrier normally says when it arrived. Offered by hand for
+          the deals where nothing ever will - handed over, an untracked
+          carrier, a parcel the carrier never scanned - because a deal
+          that cannot reach delivered leaves its consignor never due.
+        */
+        !["delivered", "cancelled"].includes(s.shipping_status) && ["delivered", "Mark as delivered"],
+        /*
           Only when a purchase is missing: it is booked at Create Outbound,
           so this is the second chance after Rompslomp was down.
 
@@ -3817,6 +3824,15 @@
       if (value === "shipped") {
         if (!confirm(`Mark ${s.deal} as shipped? Normally Pack & Ship does this.`)) return;
         return busy(null, () => update({ mark_shipped: true }, "Marked as shipped."));
+      }
+
+      if (value === "delivered") {
+        if (!confirm(
+          `Mark ${s.deal} as delivered? Normally the carrier does this.\n\n` +
+          `Today becomes the delivery date, and a consignor\u2019s payout term counts from it.`
+        )) return;
+
+        return busy(null, () => update({ mark_delivered: true }, "Marked as delivered."));
       }
 
     }
