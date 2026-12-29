@@ -263,7 +263,7 @@ function mollieReview(sync) {
 }
 
 const WEB_ACCOUNT = { Kruisposten: "kruisposten", ING: "bank-zakelijk-ing", Mollie: "bank-zakelijk-mollie" };
-const RULE_ORDER = ["kruispost_sales", "kruispost_purchase", "woovin_document", "woovin_fees", "nordic_document", "nordic_fees", "bank_invoice", "sneakerask", "bank_expense", "goat_card", "bank_payment_note", "bank_payment_note_bulk", "woovin_bank", "nordic_bank", "own_transfer", "mollie_document", "mollie_account", "mollie_capital_loan", "mollie_bank"];
+const RULE_ORDER = ["kruispost_sales", "kruispost_purchase", "woovin_document", "woovin_fees", "nordic_document", "nordic_fees", "bank_invoice", "sneakerask", "bank_expense", "goat_card", "goat_refund", "bank_payment_note", "bank_payment_note_bulk", "woovin_bank", "nordic_bank", "own_transfer", "mollie_document", "mollie_account", "mollie_capital_loan", "mollie_bank"];
 
 /** What to type into the payments search to find this payment back. */
 export function searchFor(row) {
@@ -376,9 +376,11 @@ export async function loadLookups({ airtable, payments }) {
   }
 
   // What the runner bought on GOAT, with the minute it did.
-  const goatDays = payments.filter((p) => Number(p.amount) < 0 && goatCardCode(p.description)).map((p) => text(p.paid_at).slice(0, 10)).sort();
-  if (goatDays.length) {
-    const since = new Date(Date.parse(goatDays[0]) - 7 * 86_400_000).toISOString();
+  // For a refund that is the purchase weeks before it.
+  const goatSince = payments.filter((p) => goatCardCode(p.description))
+    .map((p) => Date.parse(text(p.paid_at).slice(0, 10)) - (Number(p.amount) < 0 ? 7 : 65) * 86_400_000).sort((a, b) => a - b);
+  if (goatSince.length) {
+    const since = new Date(goatSince[0]).toISOString();
     for (const r of await all("Unfulfilled Orders Log", `AND({GOAT Order Number}&''!='',IS_AFTER({GOAT Purchased At},${quote(since)}))`, ["Order ID", "GOAT Purchased At", "GOAT Final Price"])) {
       const at = Date.parse(text(first(r.fields?.["GOAT Purchased At"])));
       const price = Number(first(r.fields?.["GOAT Final Price"]) || 0);
@@ -387,6 +389,38 @@ export async function loadLookups({ airtable, payments }) {
   }
 
   return { shopifyOrder, paymentCode, goatOrders };
+}
+
+const WAITING_FOR_PAIR = ["GOAT Processing", "Allocated", "Found", "Found & Tracked"];
+
+/**
+ * GOAT paid a purchase back in full and the order still waits for the pair:
+ * the order says so in its Purchase fields, and the after-order service
+ * (stockx-autobid backend, purchaseCancels.js) cancels it from there.
+ */
+export async function markRefunded({ airtable, refunds, now = new Date().toISOString() }) {
+  const marked = [];
+  for (const refund of refunds) {
+    if (!/^ORD-\d+$/.test(refund.orderId)) continue;
+    const { records } = await airtable.select("Unfulfilled Orders Log", {
+      formula: `{Order ID}='${refund.orderId}'`, pageSize: 2, offset: "",
+      fields: ["Order ID", "Fulfillment Status", "Purchase Marketplace", "Purchase Status", "StockX Order Number"]
+    });
+    if (records.length !== 1) continue;
+    const f = records[0].fields || {};
+    if (!WAITING_FOR_PAIR.includes(text(f["Fulfillment Status"]))) continue;
+    // Another pair is on its way (StockX), or it is marked already.
+    if (text(f["StockX Order Number"]) || text(f["Purchase Marketplace"]) === "StockX") continue;
+    if (["REFUNDED", "CANCELLED"].includes(text(f["Purchase Status"]))) continue;
+    await airtable.update("Unfulfilled Orders Log", records[0].id, {
+      "Purchase Marketplace": "GOAT",
+      "Purchase Status": "REFUNDED",
+      "Purchase Status Title": `GOAT paid € ${refund.amount.toFixed(2)} back on ${refund.paid_at} (${refund.code})`,
+      "Purchase Status Since": now
+    });
+    marked.push(refund.orderId);
+  }
+  return marked;
 }
 
 /**
@@ -447,10 +481,23 @@ export async function runLinking({ deps, dry = true, verify = false, limit = Inf
     payment_id: payment.id, paid_at: text(payment.paid_at).slice(0, 10), amount: Number(payment.amount), account: BANK_LABEL(payment), description: text(payment.description), reason
   })), ...(payouts.error ? [{ payment_id: "", paid_at: "", amount: 0, account: "", description: "", reason: `Mollie payouts not written: ${payouts.error}` }] : []));
 
+  // GOAT refunds are booked only once the GOAT cancel flow is live
+  // (GOAT_CANCEL_MODE); until then the list says where each would go.
+  if (!deps.goatRefunds) {
+    for (const row of plan.link.filter((r) => r.rule === "goat_refund")) plan.review.push({ ...row, reason: `Preview: this GOAT refund would be linked to ${row.target.number}` });
+    plan.link = plan.link.filter((r) => r.rule !== "goat_refund");
+  }
+
   const wanted = plan.link
     .filter((r) => !rules || rules.includes(r.rule))
     .filter((r) => !ids || ids.includes(String(r.payment_id)))
     .sort((a, b) => RULE_ORDER.indexOf(a.rule) - RULE_ORDER.indexOf(b.rule) || a.paid_at.localeCompare(b.paid_at));
+
+  if (!dry && airtable?.update && plan.refunds.length) {
+    await markRefunded({ airtable, refunds: plan.refunds })
+      .then((marked) => log(`GOAT refunds: ${plan.refunds.length} not cancelled yet, marked ${marked.join(", ") || "none"}`))
+      .catch((err) => log(`GOAT refunds not marked: ${err.message}`));
+  }
 
   const linked = [];
   const failed = [];

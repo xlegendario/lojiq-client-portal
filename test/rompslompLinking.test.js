@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { batchIdIn, cardTime, expenseTotal, indexDocuments, invoiceNumbersIn, namesMatch, parseBankLine, paymentCodesIn, planLinks, sneakerAskOrderNumber, KRUISPOSTEN_PATH, ING_PATH, MOLLIE_PATH } from "../admin/rompslompLinking.js";
-import { choosePick, createRompslompWeb, formErrors, loadLookups, modalBody, parsePaymentRows, parsePickRows, runLinking, searchFor, webAmount } from "../admin/rompslompWeb.js";
+import { choosePick, createRompslompWeb, formErrors, loadLookups, markRefunded, modalBody, parsePaymentRows, parsePickRows, runLinking, searchFor, webAmount } from "../admin/rompslompWeb.js";
 
 const cents = (n) => Math.round(Number(n) * 100);
 const line = (description, ex, vat = 0, qty = 1) => ({ description, price_without_vat: String(ex), vat_amount: String(vat), quantity: String(qty), price_with_vat: String(ex + vat) });
@@ -552,7 +552,7 @@ test("a GOAT card payment goes to the one open GOAT purchase of its amount aroun
   ];
   const plan = planLinks({ payments, allPayments: payments, docs });
   assert.deepEqual(plan.link.map((l) => [l.payment_id, l.rule, l.target.id, l.target.number]), [[1, "goat_card", 1, "Purchase Order ORD-1"], [6, "goat_card", 7, "Purchase Order ORD-7"]]);
-  assert.deepEqual(plan.review.map((r) => r.payment_id).sort(), [2, 3, 4, 5]);
+  assert.deepEqual(plan.review.map((r) => r.payment_id).sort(), [2, 3, 4, 5, 8]);
 });
 
 test("a runner's GOAT purchase is found by its time, and set to what the bank charged", () => {
@@ -604,4 +604,62 @@ test("an accepted GOAT offer: the purchase is set to what was charged, then link
   assert.deepEqual(real.failed, []);
   assert.deepEqual(changed, [[1, [{ id: 9, price_per_unit: "122.87" }]]]);
   assert.deepEqual(booked, ["701"]);
+});
+
+test("a GOAT refund goes to the credit of the purchase its charge paid, or hands the order over", async () => {
+  const goat = (id, order, total, date) => expense(id, `Purchase Order ${order}`, total, "GOAT B.V.", date);
+  const expenses = [
+    goat(1, "ORD-1", 177.16, "2026-12-01"), expense(2, "Credit Purchase Order ORD-1", -177.16, "GOAT B.V.", "2026-12-16"),
+    goat(3, "ORD-3", 181.8, "2026-12-07"), // refunded, never cancelled with us
+    goat(4, "ORD-4", 175.59, "2026-12-07"), // a part back
+    goat(5, "ORD-5", 99, "2026-12-07"), goat(6, "ORD-5", 105, "2026-12-15") // bought again since
+  ];
+  const docs = indexDocuments({ expenses, unpaidExpenseIds: new Set() });
+  const card = (id, code, amount, date) => pay(id, amount, `G* GOAT${code} G* GOAT${code} LOS ANGELES USAKaartnr: 5238 53** **** 6265Datum: 01-12-2026 Tijd: 08:59`, ING_PATH, `${date}T00:00:00.000+01:00`);
+  const refunds = [card(11, 100, 177.16, "2026-12-21"), card(13, 300, 181.8, "2026-12-28"), card(14, 400, 15.92, "2026-12-28"), card(15, 500, 99, "2026-12-28"), card(16, 600, 112.72, "2026-12-12")];
+  const charges = [card(1, 100, -177.16, "2026-12-02"), card(3, 300, -181.8, "2026-12-08"), card(4, 400, -175.59, "2026-12-08"), card(5, 500, -99, "2026-12-08"), card(6, 600, -112.72, "2026-12-11")];
+  const plan = planLinks({ payments: refunds, allPayments: [...charges, ...refunds], docs });
+
+  assert.deepEqual(plan.link.map((l) => [l.payment_id, l.rule, l.target.id]), [[11, "goat_refund", 2]]);
+  assert.deepEqual(plan.review.map((r) => r.payment_id), [13, 14, 15, 16]);
+  assert.deepEqual(plan.refunds, [{ orderId: "ORD-3", amount: 181.8, paid_at: "2026-12-28", code: "GOAT300" }]);
+});
+
+test("a refunded order is marked only while it waits for its GOAT pair", async () => {
+  const orders = {
+    "ORD-1": { "Fulfillment Status": "Allocated" },
+    "ORD-2": { "Fulfillment Status": "Store Fulfilled" },
+    "ORD-3": { "Fulfillment Status": "Allocated", "Purchase Marketplace": "StockX", "StockX Order Number": "03-X" },
+    "ORD-4": { "Fulfillment Status": "Allocated", "Purchase Marketplace": "GOAT", "Purchase Status": "REFUNDED" }
+  };
+  const written = [];
+  const airtable = {
+    select: async (_table, { formula }) => { const id = formula.match(/ORD-\d+/)[0]; return { records: [{ id: `rec${id}`, fields: orders[id] }] }; },
+    update: async (_table, id, fields) => { written.push([id, fields["Purchase Marketplace"], fields["Purchase Status"]]); }
+  };
+  const refunds = Object.keys(orders).map((orderId) => ({ orderId, amount: 100, paid_at: "2026-12-28", code: "GOAT1" }));
+  assert.deepEqual(await markRefunded({ airtable, refunds }), ["ORD-1"]);
+  assert.deepEqual(written, [["recORD-1", "GOAT", "REFUNDED"]]);
+});
+
+test("a GOAT refund is only booked once the GOAT cancel flow is live", async () => {
+  const card = (id, amount, date) => pay(id, amount, "G* GOAT100 G* GOAT100 LOS ANGELES USA", ING_PATH, `${date}T00:00:00.000+01:00`);
+  const refund = card(2, 177.16, "2026-12-21");
+  const pages = {
+    "/payments?selection=unbooked": { payments: [refund] },
+    "/payments?selection=all": { payments: [refund, card(1, -177.16, "2026-12-02")] },
+    "/expenses?selection=all": { expenses: [expense(1, "Purchase Order ORD-1", 177.16, "GOAT B.V.", "2026-12-01"), expense(2, "Credit Purchase Order ORD-1", -177.16, "GOAT B.V.", "2026-12-16")] }
+  };
+  const booked = [];
+  const web = {
+    configured: true,
+    payments: async () => [{ id: "50", date: "2026-12-21", amount: 177.16, left: 177.16, description: refund.description }],
+    pick: async () => [{ id: "701", date: "2026-12-16", label: "Credit Purchase Order ORD-1", status: "Nog niet betaald", amount: -177.16 }],
+    book: async (_id, what) => { booked.push(what.expenseId); return { ok: true, body: "window.nextMutation()" }; }
+  };
+  const rompslomp = { read: async (path) => (path.includes("page=1&") && pages[path.split("&page=")[0]]) || {} };
+  const preview = await runLinking({ deps: { rompslomp, web }, dry: false });
+  assert.deepEqual([preview.linked.length, booked.length, /^Preview: /.test(preview.review[0].reason)], [0, 0, true]);
+  const live = await runLinking({ deps: { rompslomp, web, goatRefunds: true }, dry: false });
+  assert.deepEqual([live.failed, booked], [[], ["701"]]);
 });

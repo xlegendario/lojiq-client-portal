@@ -70,6 +70,8 @@ const DAY_MS = 86_400_000;
 // amounts may differ.
 const GOAT_MINUTES = 10;
 const GOAT_DIFFERENCE = 0.015;
+// GOAT cancels some orders only after three weeks.
+const GOAT_REFUND_DAYS = 60;
 const dayOf = (v) => Date.parse(text(v).slice(0, 10));
 
 /** GOAT's code on a card payment, "" when it is none: ING "G* GOAT66156686 G* GOAT… LOS ANGELES", Mollie "Naam: G* GOAT810#62366Omschrijving: …". */
@@ -280,7 +282,8 @@ export function namesMatch(bankName, contactName) {
  * lookups    { shopifyOrder: Map("176299" → { orderId, invoiceNumber, store }),
  *              paymentCode:  Map("MON20260211" → [{ orderId, seller }]),
  *              goatOrders:   [{ orderId, at (ms), price }] bought by the runner }
- * Returns { link: [...], review: [...], skipped: {reason: count} }.
+ * Returns { link: [...], review: [...], skipped: {reason: count},
+ *           refunds: [{ orderId, amount, paid_at, code }] GOAT paid back, not cancelled here yet }.
  */
 export function planLinks({ payments = [], allPayments = [], docs, lookups = {} }) {
   const link = [];
@@ -354,6 +357,44 @@ export function planLinks({ payments = [], allPayments = [], docs, lookups = {} 
   };
 
   const mollieBank = [];
+
+  /*
+   * A refund carries the code of its charge, so the charge is certain; its
+   * purchase is found the way the charge finds it, paid or not. The refund
+   * goes to that purchase's credit. No credit yet: the order was never
+   * cancelled with us, and `refunds` hands it to the after-order service.
+   */
+  const refunds = [];
+  function goatRefund(p, code) {
+    const day = dayOf(p.paid_at);
+    const back = round2(p.amount);
+    const charges = allPayments.filter((x) => Number(x.amount) < 0 && text(x.account_path) === text(p.account_path)
+      && goatCardCode(x.description) === code && dayOf(x.paid_at) <= day && dayOf(x.paid_at) >= day - GOAT_REFUND_DAYS * DAY_MS);
+    if (charges.length !== 1) { toReview(p, `GOAT refund ${code}: ${charges.length} payments with this code`); return; }
+    const paid = round2(-Number(charges[0].amount));
+    const paidOn = text(charges[0].paid_at).slice(0, 10);
+    const name = (e) => text(e.invoice_lines[0].description).replace("Purchase Order ", "");
+
+    const at = cardTime(charges[0].description);
+    const minutes = (o) => (at - o.at) / 60_000;
+    const runner = at == null ? [] : (lookups.goatOrders || []).filter((o) => minutes(o) >= -1 && minutes(o) <= GOAT_MINUTES && Math.abs(paid - o.price) <= o.price * GOAT_DIFFERENCE);
+    const bought = [...new Set(runner.length === 1 ? [runner[0].orderId] : docs.goat.filter((e) => cents(expenseTotal(e)) === cents(paid)
+      && dayOf(e.date) >= dayOf(paidOn) - GOAT_DAYS_BEFORE * DAY_MS && dayOf(e.date) <= dayOf(paidOn) + GOAT_DAYS_AFTER * DAY_MS).map(name))];
+
+    if (cents(back) !== cents(paid)) { toReview(p, `GOAT gave € ${back.toFixed(2)} back of the € ${paid.toFixed(2)} paid on ${paidOn}${bought.length === 1 ? ` for ${bought[0]}` : ""}: book it by hand`); return; }
+    if (!bought.length) { toReview(p, `GOAT refund of the payment of ${paidOn}, which has no purchase in Rompslomp: book the two against each other`); return; }
+    if (bought.length > 1) { toReview(p, `GOAT refund of the payment of ${paidOn}: ${bought.length} purchases of this amount (${bought.join(", ")})`); return; }
+
+    const order = bought[0];
+    const credits = docs.byLine.get(`Credit Purchase Order ${order}`) || [];
+    const fit = credits.filter((e) => cents(expenseTotal(e)) === cents(-back));
+    if (fit.length === 1) { toLink(p, "goat_refund", expenseTarget(fit[0], `Credit Purchase Order ${order}`), { reference: `${code} → ${order}` }); return; }
+    if (credits.length) { toReview(p, `GOAT refund of ${order}: ${fit.length} credits of this amount`); return; }
+    // Bought again since: this refund is of the first pair, not of the one on its way.
+    const again = (docs.byLine.get(`Purchase Order ${order}`) || []).length > 1;
+    toReview(p, `GOAT refunded ${order} in full, but its purchase is not credited yet${again ? " (and it was bought more than once)" : ": it is linked once the order is cancelled"}`);
+    if (!again) refunds.push({ orderId: order, amount: back, paid_at: text(p.paid_at).slice(0, 10), code });
+  }
 
   // Customers with open invoices, read once when first needed.
   let contacts = null;
@@ -458,6 +499,10 @@ export function planLinks({ payments = [], allPayments = [], docs, lookups = {} 
       continue;
     }
     if (/Mollie/i.test(bank.name) || /Mollie/i.test(d)) { leave(p, "Mollie (out of scope)"); continue; }
+
+    // ---- 7. GOAT gives money back, under the code it was charged with
+    const refundCode = amount > 0 ? goatCardCode(d) : "";
+    if (refundCode) { goatRefund(p, refundCode); continue; }
 
     // ---- 2. Bank lines with a reference
     if (amount > 0) {
@@ -658,5 +703,5 @@ export function planLinks({ payments = [], allPayments = [], docs, lookups = {} 
     else certain.push(row);
   }
 
-  return { link: certain, review, skipped };
+  return { link: certain, review, skipped, refunds };
 }

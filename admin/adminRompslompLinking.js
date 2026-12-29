@@ -34,6 +34,7 @@ const RULE = {
   sneakerask: "2. ING in → invoice (SneakerAsk order no.)",
   bank_expense: "2. ING out → Purchase Order",
   goat_card: "2. GOAT card payment → Purchase Order",
+  goat_refund: "2. GOAT refund → purchase credit",
   bank_payment_note: "2. ING out → Payment Note",
   bank_payment_note_bulk: "2. ING out → Payment Note, several purchases",
   woovin_bank: "3. Woovin payout → Kruisposten",

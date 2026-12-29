@@ -709,6 +709,7 @@ export function createAdminPortal({ usersJson, sessionSecret, airtableToken, air
       rompslomp: returnsRompslomp,
       web: createRompslompWeb({ email: process.env.ROMPSLOMP_WEB_EMAIL || "", password: process.env.ROMPSLOMP_WEB_PASSWORD || "", fetchImpl }),
       airtable,
+      goatRefunds: text(process.env.GOAT_CANCEL_MODE).toLowerCase() === "live",
       // The Mollie Business Account's lines are written to Rompslomp first (admin/mollieRompslompSync.js).
       mollie: mollieBusinessConfigured() ? createMollieBusiness({ fetchImpl }) : null,
       // Mollie payouts booked through Kruisposten (admin/molliePayoutBooking.js).
