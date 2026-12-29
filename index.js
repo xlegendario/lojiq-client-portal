@@ -3259,14 +3259,29 @@ const FREE_AUTOPRICING = 10;
 
 /*
  * The plans offered to a store without the subscription: the whole catalogue,
- * priced by how often we update it (Dario, 07-12-2026). Empty shows the offer
- * without prices.
+ * priced by how often we update it (Dario, 29-12-2026). Empty shows the offer
+ * without prices. The names are the options of Merchants "Autopricing Plan",
+ * which shopify-active-product-sync (autopricePlan.js) updates a store by.
+ *
+ * Up to PLAN_PRODUCTS active products; a bigger store gets a price on request,
+ * since what a store costs us is the products we read.
  */
 const AUTOPRICING_PLANS = [
   { name: "Weekly", times: 1, price: 79 },
-  { name: "Advanced", times: 3, price: 199, badge: "Most Popular" },
-  { name: "Pro", times: 5, price: 289, badge: "Best Price", featured: true }
+  { name: "Advanced", times: 3, price: 179, badge: "Most Popular" },
+  { name: "Pro", times: 7, price: 289, badge: "Best Price", featured: true }
 ];
+const PLAN_PRODUCTS = 10000;
+
+// Whether the store sells more products than the plan prices cover.
+async function overPlanProducts(merchantId) {
+  const rows = await supabaseCall(
+    `store_catalogue_products?select=sku&status=eq.active&merchant_record_id=eq.${encodeURIComponent(merchantId)}` +
+      `&order=shopify_product_id.asc&offset=${PLAN_PRODUCTS}&limit=1`
+  ).catch(() => []);
+
+  return Boolean(rows?.length);
+}
 
 function autopricingAccess(fields = {}) {
   const connected = Boolean(asText(fields["Shopify Store URL"]).trim() && asText(fields["Shopify Token"]).trim());
@@ -3367,7 +3382,11 @@ app.get("/api/pricing", async (req, res) => {
 
     if (!access.connected) return res.json({ ok: true, connected: false });
 
-    const [row, live] = await Promise.all([storeMarginsRow(merchantId), liveAutopricing(merchantId)]);
+    const [row, live, planOnRequest] = await Promise.all([
+      storeMarginsRow(merchantId),
+      liveAutopricing(merchantId),
+      access.subscribed ? false : overPlanProducts(merchantId)
+    ]);
     const agreement = agreementBands(fields);
     const saved = row?.lojiq_stock === true;
     const own = cleanBands(row?.margin_bands);
@@ -3388,6 +3407,8 @@ app.get("/api/pricing", async (req, res) => {
       agreement,
       price_ending: priceEndingOf(fields),
       plans: AUTOPRICING_PLANS,
+      plan_products: PLAN_PRODUCTS,
+      plan_on_request: planOnRequest,
       updated_at: row?.updated_at || null
     });
   } catch (err) {
@@ -3456,6 +3477,13 @@ async function savePriceEnding(merchantId, fields, ending) {
     : {};
 
   await airtable(AIRTABLE_MERCHANTS_TABLE).update(merchantId, { ...limits, "Price Ending": ending || null });
+
+  // Tells the sync to reprice now, also on a plan that updates once a week (autopricePlan.js there).
+  await supabaseCall(`autoprice_settings?merchant_record_id=eq.${encodeURIComponent(merchantId)}`, {
+    method: "PATCH",
+    headers: { Prefer: "return=minimal" },
+    body: JSON.stringify({ updated_at: new Date().toISOString() })
+  }).catch((err) => console.error("Could not mark the price ending for repricing:", err.message));
 }
 
 app.post("/api/pricing/margins", express.json({ limit: "10kb" }), async (req, res) => {
