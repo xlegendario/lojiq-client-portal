@@ -25,6 +25,10 @@
 // Everything that has a reference of ours but fails one of these checks goes
 // on the review list, with the reason; nothing is ever guessed. Lines without
 // any reference of ours (card payments, PayPal, Mollie, …) are left alone.
+//   6. GOAT card payments (29-12-2026): "G* GOAT66156686" has no reference of
+//      ours, so the amount decides: the one open GOAT purchase of exactly that
+//      amount, booked around the day it was paid. Two of them, or two payments
+//      for one purchase → review.
 //   5. Mollie payouts (04-12-2026): admin/molliePayoutBooking.js writes a
 //      Kruisposten payment per invoice, the costs and the Mollie Capital
 //      repayment ("Mollie payout <ref>: …"); those are linked here to their
@@ -52,7 +56,30 @@ export const BANK_PATHS = [ING_PATH, MOLLIE_PATH];
 // Our own accounts: money between them is booked on Kruisposten on both sides.
 export const OWN_IBANS = { [ING_PATH]: "NL21INGB0109644271", [MOLLIE_PATH]: "NL05MLLE0817906495" };
 
+// A GOAT card payment reaches the bank up to a few days after the purchase
+// was booked (weekends); the purchase is booked the same day, or just past it.
+const GOAT_DAYS_BEFORE = 5;
+const GOAT_DAYS_AFTER = 1;
+const DAY_MS = 86_400_000;
+const dayOf = (v) => Date.parse(text(v).slice(0, 10));
+
+/** GOAT's code on a card payment, "" when it is none: ING "G* GOAT66156686 G* GOAT… LOS ANGELES", Mollie "Naam: G* GOAT810#62366Omschrijving: …". */
+export const goatCardCode = (description) => text(description).match(/^(?:Naam:\s*)?G\*\s*(GOAT[\d#]+)/i)?.[1] || "";
+
 // ---------------------------------------------------------------- documents
+
+/**
+ * A pair bought on GOAT. The engine books the runner's purchases on the StockX
+ * contact, with GOAT's order number (digits only; StockX has "03-EP34ZQPHUJ")
+ * on a line of its own under the product.
+ */
+export function isGoatPurchase(expense) {
+  const line = expense?.invoice_lines?.[0];
+  if (!/^Purchase Order \S+$/.test(text(line?.description))) return false;
+  const contact = text(expense.cached_contact?.name);
+  if (/^GOAT\b/i.test(contact)) return true;
+  return /^StockX\b/i.test(contact) && /^\s*\d{6,10}\s*$/m.test(text(line.extended_description));
+}
 
 /**
  * An expense's total as Rompslomp shows it: per VAT rate, the lines excl. VAT
@@ -101,7 +128,7 @@ export function indexDocuments({ invoices = [], expenses = [], unpaidExpenseIds 
     }
   }
 
-  return { byNumber, byOrder, byLine, unpaidExpenseIds };
+  return { byNumber, byOrder, byLine, unpaidExpenseIds, goat: expenses.filter(isGoatPurchase) };
 }
 
 const openAmount = (inv) => round2(Number(inv.open_amount || 0));
@@ -464,6 +491,20 @@ export function planLinks({ payments = [], allPayments = [], docs, lookups = {} 
       if (!r.target) { toReview(p, r.error); continue; }
       if (!namesMatch(bank.name, r.target.contact)) { toReview(p, `name "${bank.name}" ≠ "${r.target.contact}"`, { target: r.target }); continue; }
       toLink(p, "bank_invoice", r.target, { reference: numbers[0] || orders[0] });
+      continue;
+    }
+
+    // ---- 6. GOAT card payments
+    const goatCode = goatCardCode(d);
+    if (goatCode) {
+      const day = dayOf(p.paid_at);
+      const fit = docs.goat.filter((e) => docs.unpaidExpenseIds.has(e.id) && cents(expenseTotal(e)) === cents(-amount)
+        && dayOf(e.date) >= day - GOAT_DAYS_BEFORE * DAY_MS && dayOf(e.date) <= day + GOAT_DAYS_AFTER * DAY_MS);
+      const label = (e) => text(e.invoice_lines[0].description);
+      if (fit.length === 1) toLink(p, "goat_card", expenseTarget(fit[0], label(fit[0])), { reference: goatCode });
+      else if (fit.length) toReview(p, `${fit.length} open GOAT purchases of this amount: ${fit.map((e) => label(e).replace("Purchase Order ", "")).join(", ")}`);
+      else if (path === MOLLIE_PATH) toReview(p, "GOAT card payment, but no open GOAT purchase of exactly this amount around this date");
+      else skip("GOAT card payment without an open purchase of this amount");
       continue;
     }
 

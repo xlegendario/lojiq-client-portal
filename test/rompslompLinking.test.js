@@ -525,3 +525,32 @@ test("a batch unit is looked up by its Ticket Number, also after the pair was so
   const { paymentCode } = await loadLookups({ airtable, payments: [pay(1, -375, "Batch ID: KCP-20261216211715Totaal 3 posten")] });
   assert.deepEqual(paymentCode.get("KCP-20261216211715").map((u) => u.orderId), ["ORD-030764", "ORD-010029", "MWTB-000570"]);
 });
+
+test("a GOAT card payment goes to the one open GOAT purchase of its amount around that day", () => {
+  const goat = (id, order, total, date, contact = "GOAT B.V.", note = "") => {
+    const e = expense(id, `Purchase Order ${order}`, total, contact, date);
+    e.invoice_lines[0].extended_description = note;
+    return e;
+  };
+  const expenses = [
+    goat(1, "ORD-1", 394.48, "2026-12-21"),
+    goat(2, "ORD-2", 114, "2026-12-10"), // too long before the payment
+    goat(3, "ORD-3", 114, "2026-12-19", "RM SNEAKER TRADE SRL"),
+    goat(4, "ORD-4", 137.01, "2026-12-23"), // two payments of this amount
+    goat(5, "ORD-5", 90, "2026-12-20"),
+    goat(6, "ORD-6", 90, "2026-12-21"), // two purchases of this amount
+    goat(7, "ORD-7", 157.66, "2026-12-20", "StockX Marketplace NL B.V.", "New Balance 2002R - 43\n\n 571462897"),
+    goat(8, "ORD-8", 96.46, "2026-12-20", "StockX Marketplace NL B.V.", "Nike Air Max Plus - 41\n\n 03-3CBSCM9QPN\n\n BTW Verlegd"),
+    goat(9, "ORD-9", 55, "2026-12-21") // already paid
+  ];
+  const docs = indexDocuments({ expenses, unpaidExpenseIds: new Set([1, 2, 3, 4, 5, 6, 7, 8]) });
+  const ing = (id, amount, date) => pay(id, amount, `G* GOAT6615668${id} G* GOAT6615668${id} LOS ANGELES USAKaartnr: 5238 53** **** 6265Datum: 27-12-2026 Tijd: 16:47`, ING_PATH, `${date}T00:00:00.000+01:00`);
+  const mollie = (id, amount, date) => pay(id, amount, "Naam: G* GOAT810#62366Omschrijving: G* GOAT810#62366IBAN: IHEDOM0GGBBEYU8Kenmerk: batr_x", MOLLIE_PATH, `${date}T00:00:00.000+01:00`);
+  const payments = [
+    mollie(1, -394.48, "2026-12-22"), mollie(2, -114, "2026-12-19"), ing(3, -137.01, "2026-12-24"), ing(4, -137.01, "2026-12-26"),
+    ing(5, -90, "2026-12-22"), ing(6, -157.66, "2026-12-21"), ing(7, -96.46, "2026-12-21"), ing(8, 181.8, "2026-12-22"), ing(9, -55, "2026-12-22")
+  ];
+  const plan = planLinks({ payments, allPayments: payments, docs });
+  assert.deepEqual(plan.link.map((l) => [l.payment_id, l.rule, l.target.id, l.target.number]), [[1, "goat_card", 1, "Purchase Order ORD-1"], [6, "goat_card", 7, "Purchase Order ORD-7"]]);
+  assert.deepEqual(plan.review.map((r) => r.payment_id).sort(), [2, 3, 4, 5]);
+});
