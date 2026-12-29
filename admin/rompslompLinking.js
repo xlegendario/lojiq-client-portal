@@ -29,6 +29,11 @@
 //      ours, so the amount decides: the one open GOAT purchase of exactly that
 //      amount, booked around the day it was paid. Two of them, or two payments
 //      for one purchase → review.
+//      ING also has the time of the payment, and the runner's purchases have
+//      theirs in Airtable: the bank is always 3 to 4 minutes later (27 of 27
+//      checked). An accepted offer is charged up to 1% more than GOAT's own
+//      order says; such a purchase is found by its time and set to what was
+//      really paid before it is linked ("adjust").
 //   5. Mollie payouts (04-12-2026): admin/molliePayoutBooking.js writes a
 //      Kruisposten payment per invoice, the costs and the Mollie Capital
 //      repayment ("Mollie payout <ref>: …"); those are linked here to their
@@ -61,10 +66,23 @@ export const OWN_IBANS = { [ING_PATH]: "NL21INGB0109644271", [MOLLIE_PATH]: "NL0
 const GOAT_DAYS_BEFORE = 5;
 const GOAT_DAYS_AFTER = 1;
 const DAY_MS = 86_400_000;
+// The runner's purchase and its bank line: minutes apart, and how far the
+// amounts may differ.
+const GOAT_MINUTES = 10;
+const GOAT_DIFFERENCE = 0.015;
 const dayOf = (v) => Date.parse(text(v).slice(0, 10));
 
 /** GOAT's code on a card payment, "" when it is none: ING "G* GOAT66156686 G* GOAT… LOS ANGELES", Mollie "Naam: G* GOAT810#62366Omschrijving: …". */
 export const goatCardCode = (description) => text(description).match(/^(?:Naam:\s*)?G\*\s*(GOAT[\d#]+)/i)?.[1] || "";
+
+/** "Datum: 26-12-2026 Tijd: 10:36" on an ING card line, in ms; GOAT's terminal writes US Central time. */
+export function cardTime(description) {
+  const m = text(description).match(/Datum: (\d{2})-(\d{2})-(\d{4}) Tijd: (\d{2}):(\d{2})/);
+  if (!m) return null;
+  const local = Date.UTC(+m[3], +m[2] - 1, +m[1], +m[4], +m[5]);
+  const there = new Intl.DateTimeFormat("sv-SE", { timeZone: "America/Chicago", dateStyle: "short", timeStyle: "medium" }).format(new Date(local));
+  return local + (local - Date.parse(`${there.replace(" ", "T")}Z`));
+}
 
 // ---------------------------------------------------------------- documents
 
@@ -260,7 +278,8 @@ export function namesMatch(bankName, contactName) {
  * allPayments every payment of the period (to add up Woovin payouts)
  * docs       indexDocuments(...)
  * lookups    { shopifyOrder: Map("176299" → { orderId, invoiceNumber, store }),
- *              paymentCode:  Map("MON20260211" → [{ orderId, seller }]) }
+ *              paymentCode:  Map("MON20260211" → [{ orderId, seller }]),
+ *              goatOrders:   [{ orderId, at (ms), price }] bought by the runner }
  * Returns { link: [...], review: [...], skipped: {reason: count} }.
  */
 export function planLinks({ payments = [], allPayments = [], docs, lookups = {} }) {
@@ -498,7 +517,26 @@ export function planLinks({ payments = [], allPayments = [], docs, lookups = {} 
     const goatCode = goatCardCode(d);
     if (goatCode) {
       const day = dayOf(p.paid_at);
+      const at = cardTime(d);
+      const minutes = (o) => (at - o.at) / 60_000;
+      const bought = at == null ? [] : (lookups.goatOrders || []).filter((o) => minutes(o) >= -1 && minutes(o) <= GOAT_MINUTES
+        && Math.abs(-amount - o.price) <= o.price * GOAT_DIFFERENCE);
+      if (bought.length > 1) { toReview(p, `${bought.length} GOAT purchases at this time and amount: ${bought.map((o) => o.orderId).join(", ")}`); continue; }
+      if (bought.length) {
+        const name = `Purchase Order ${bought[0].orderId}`;
+        const own = docs.goat.filter((e) => docs.unpaidExpenseIds.has(e.id) && text(e.invoice_lines[0].description) === name
+          && Math.abs(expenseTotal(e) + amount) <= expenseTotal(e) * GOAT_DIFFERENCE);
+        if (own.length !== 1) { toReview(p, `GOAT purchase ${bought[0].orderId}: ${own.length} open purchases of about this amount in Rompslomp`); continue; }
+        const target = expenseTarget(own[0], name);
+        const differs = cents(target.total) !== cents(-amount);
+        if (differs && own[0].invoice_lines.length !== 1) { toReview(p, `"${name}" has ${own[0].invoice_lines.length} lines and is not the amount paid`); continue; }
+        toLink(p, "goat_card", target, { reference: goatCode, ...(differs ? { adjust: { from: target.total, to: round2(-amount) } } : {}) });
+        continue;
+      }
+      // By amount: not a runner purchase that was paid at another time.
+      const elsewhere = new Set(at == null ? [] : (lookups.goatOrders || []).map((o) => `Purchase Order ${o.orderId}`));
       const fit = docs.goat.filter((e) => docs.unpaidExpenseIds.has(e.id) && cents(expenseTotal(e)) === cents(-amount)
+        && !elsewhere.has(text(e.invoice_lines[0].description))
         && dayOf(e.date) >= day - GOAT_DAYS_BEFORE * DAY_MS && dayOf(e.date) <= day + GOAT_DAYS_AFTER * DAY_MS);
       const label = (e) => text(e.invoice_lines[0].description);
       if (fit.length === 1) toLink(p, "goat_card", expenseTarget(fit[0], label(fit[0])), { reference: goatCode });

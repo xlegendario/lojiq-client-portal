@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { batchIdIn, expenseTotal, indexDocuments, invoiceNumbersIn, namesMatch, parseBankLine, paymentCodesIn, planLinks, sneakerAskOrderNumber, KRUISPOSTEN_PATH, ING_PATH, MOLLIE_PATH } from "../admin/rompslompLinking.js";
+import { batchIdIn, cardTime, expenseTotal, indexDocuments, invoiceNumbersIn, namesMatch, parseBankLine, paymentCodesIn, planLinks, sneakerAskOrderNumber, KRUISPOSTEN_PATH, ING_PATH, MOLLIE_PATH } from "../admin/rompslompLinking.js";
 import { choosePick, createRompslompWeb, formErrors, loadLookups, modalBody, parsePaymentRows, parsePickRows, runLinking, searchFor, webAmount } from "../admin/rompslompWeb.js";
 
 const cents = (n) => Math.round(Number(n) * 100);
@@ -553,4 +553,55 @@ test("a GOAT card payment goes to the one open GOAT purchase of its amount aroun
   const plan = planLinks({ payments, allPayments: payments, docs });
   assert.deepEqual(plan.link.map((l) => [l.payment_id, l.rule, l.target.id, l.target.number]), [[1, "goat_card", 1, "Purchase Order ORD-1"], [6, "goat_card", 7, "Purchase Order ORD-7"]]);
   assert.deepEqual(plan.review.map((r) => r.payment_id).sort(), [2, 3, 4, 5]);
+});
+
+test("a runner's GOAT purchase is found by its time, and set to what the bank charged", () => {
+  const goat = (id, order, total, date) => {
+    const e = expense(id, `Purchase Order ${order}`, total, "StockX Marketplace NL B.V.", date);
+    e.invoice_lines[0].extended_description = "Pair - 44\n\n 616996541";
+    return e;
+  };
+  // 14:55 UTC is 08:55 in Chicago; in summer an hour less apart.
+  assert.equal(new Date(cardTime("Datum: 21-12-2026 Tijd: 08:59")).toISOString(), "2026-12-21T14:59:00.000Z");
+  assert.equal(new Date(cardTime("Datum: 21-07-2026 Tijd: 08:59")).toISOString(), "2026-07-21T13:59:00.000Z");
+  assert.equal(cardTime("Naam: G* GOAT810#62366"), null);
+
+  const expenses = [goat(1, "ORD-1", 122.47, "2026-12-21"), goat(2, "ORD-2", 135.78, "2026-12-26"), expense(3, "Purchase Order ORD-3", 137.01, "GOAT B.V.", "2026-12-23"), goat(4, "ORD-4", 90, "2026-12-21")];
+  const docs = indexDocuments({ expenses, unpaidExpenseIds: new Set([1, 2, 3, 4]) });
+  const card = (id, amount, date, day, time) => pay(id, amount, `G* GOAT5411067${id} G* GOAT5411067${id} LOS ANGELES USAKaartnr: 5238 53** **** 6265Datum: ${day}-12-2026 Tijd: ${time}Transactie: x`, ING_PATH, `${date}T00:00:00.000+01:00`);
+  const payments = [card(1, -122.87, "2026-12-22", 21, "08:59"), card(2, -137.01, "2026-12-26", 25, "20:31"), card(3, -137.01, "2026-12-24", 23, "17:26"), card(4, -90, "2026-12-22", 21, "20:00")];
+  const goatOrders = [{ orderId: "ORD-1", at: Date.parse("2026-12-21T14:55:00Z"), price: 122.47 }, { orderId: "ORD-2", at: Date.parse("2026-12-26T02:27:00Z"), price: 135.78 }, { orderId: "ORD-4", at: Date.parse("2026-12-21T09:00:00Z"), price: 90 }];
+  const plan = planLinks({ payments, allPayments: payments, docs, lookups: { goatOrders } });
+  assert.deepEqual(plan.link.map((l) => [l.payment_id, l.target.id, l.adjust]), [[1, 1, { from: 122.47, to: 122.87 }], [2, 2, { from: 135.78, to: 137.01 }], [3, 3, undefined]]);
+  assert.equal(plan.review.length, 0); // 4: the same amount, paid hours after that purchase
+});
+
+test("an accepted GOAT offer: the purchase is set to what was charged, then linked; a check only changes nothing", async () => {
+  const bankText = "G* GOAT54110674 G* GOAT54110674 LOS ANGELES USAKaartnr: 5238 53** **** 6265Datum: 21-12-2026 Tijd: 08:59Transactie: x";
+  const e = expense(1, "Purchase Order ORD-1", 122.47, "StockX Marketplace NL B.V.", "2026-12-21");
+  Object.assign(e.invoice_lines[0], { id: 9, price_per_unit: "122.47", quantity: "1.0", vat_rate: "0.0", extended_description: "Pair - 44\n\n 616996541" });
+  const pages = {
+    "/payments?selection=unbooked": { payments: [pay(1, -122.87, bankText, ING_PATH, "2026-12-22T00:00:00.000+01:00")] },
+    "/expenses?selection=all": { expenses: [e] }, "/expenses?selection=unpaid": { expenses: [{ id: 1 }] }
+  };
+  const changed = [];
+  const rompslomp = {
+    read: async (path) => (path.includes("page=1&") && pages[path.split("&page=")[0]]) || {},
+    getExpense: async () => structuredClone(e),
+    updateExpense: async (id, body) => { changed.push([id, body.expense.invoice_lines]); Object.assign(e.invoice_lines[0], { price_per_unit: "122.87", price_without_vat: "122.87" }); return e; }
+  };
+  const airtable = { select: async () => ({ records: [{ id: "r", fields: { "Order ID": "ORD-1", "GOAT Purchased At": "2026-12-21T14:55:45.000Z", "GOAT Final Price": 122.47 } }] }) };
+  const booked = [];
+  const web = {
+    configured: true,
+    payments: async () => [{ id: "50", date: "2026-12-22", amount: -122.87, left: -122.87, description: bankText }],
+    pick: async () => [{ id: "701", date: "2026-12-21", label: "Purchase Order ORD-1", status: "Nog niet betaald", amount: Number(e.invoice_lines[0].price_per_unit) }],
+    book: async (id, what) => { booked.push(what.expenseId); return { ok: true, body: "window.nextMutation()" }; }
+  };
+  const check = await runLinking({ deps: { rompslomp, web, airtable }, dry: true, verify: true });
+  assert.deepEqual([check.linked.length, changed.length, booked.length], [1, 0, 0]);
+  const real = await runLinking({ deps: { rompslomp, web, airtable }, dry: false });
+  assert.deepEqual(real.failed, []);
+  assert.deepEqual(changed, [[1, [{ id: 9, price_per_unit: "122.87" }]]]);
+  assert.deepEqual(booked, ["701"]);
 });

@@ -17,7 +17,7 @@
 
 import { syncMollieToRompslomp } from "./mollieRompslompSync.js";
 import { writeMolliePayouts } from "./molliePayoutBooking.js";
-import { BANK_PATHS, KRUISPOSTEN_PATH, batchIdIn, indexDocuments, parseBankLine, paymentCodesIn, planLinks, sneakerAskOrderNumber } from "./rompslompLinking.js";
+import { BANK_PATHS, KRUISPOSTEN_PATH, batchIdIn, expenseTotal, goatCardCode, indexDocuments, parseBankLine, paymentCodesIn, planLinks, sneakerAskOrderNumber } from "./rompslompLinking.js";
 
 const round2 = (n) => Math.round(Number(n) * 100) / 100;
 const text = (v) => (v == null ? "" : String(v)).trim();
@@ -270,7 +270,7 @@ export function searchFor(row) {
   if (row.account === "Kruisposten") return row.description.split(" (")[0].slice(0, 80);
   const bank = parseBankLine(row.description);
   const kenmerk = /^\d{2}-\d{2}-\d{4}/.test(bank.kenmerk) ? "" : bank.kenmerk;
-  return (kenmerk || bank.about || row.description).slice(0, 80);
+  return (kenmerk || bank.about || goatCardCode(row.description) || row.description).slice(0, 80);
 }
 
 /** The web's row for the planned document, or why there is none. */
@@ -297,7 +297,8 @@ export function choosePick(rows, row, { twins = 1, taken = new Set() } = {}) {
 export async function loadLookups({ airtable, payments }) {
   const shopifyOrder = new Map();
   const paymentCode = new Map();
-  if (!airtable) return { shopifyOrder, paymentCode };
+  const goatOrders = [];
+  if (!airtable) return { shopifyOrder, paymentCode, goatOrders };
 
   const all = async (table, formula, fields) => {
     const out = [];
@@ -374,7 +375,18 @@ export async function loadLookups({ airtable, payments }) {
     }));
   }
 
-  return { shopifyOrder, paymentCode };
+  // What the runner bought on GOAT, with the minute it did.
+  const goatDays = payments.filter((p) => Number(p.amount) < 0 && goatCardCode(p.description)).map((p) => text(p.paid_at).slice(0, 10)).sort();
+  if (goatDays.length) {
+    const since = new Date(Date.parse(goatDays[0]) - 7 * 86_400_000).toISOString();
+    for (const r of await all("Unfulfilled Orders Log", `AND({GOAT Order Number}&''!='',IS_AFTER({GOAT Purchased At},${quote(since)}))`, ["Order ID", "GOAT Purchased At", "GOAT Final Price"])) {
+      const at = Date.parse(text(first(r.fields?.["GOAT Purchased At"])));
+      const price = Number(first(r.fields?.["GOAT Final Price"]) || 0);
+      if (at && price > 0) goatOrders.push({ orderId: text(r.fields["Order ID"]), at, price });
+    }
+  }
+
+  return { shopifyOrder, paymentCode, goatOrders };
 }
 
 /**
@@ -501,6 +513,17 @@ export async function runLinking({ deps, dry = true, verify = false, limit = Inf
     return { ok: true, last: picks.at(-1).item.number };
   }
 
+  // An accepted GOAT offer is charged a little more than GOAT's order says:
+  // the purchase becomes what was paid, then the payment fits it to the cent.
+  async function setExpense(target, { from, to }) {
+    const line = (await rompslomp.getExpense(target.id))?.invoice_lines || [];
+    if (line.length !== 1 || cents(Number(line[0].price_per_unit)) !== cents(from) || Number(line[0].quantity) !== 1 || Number(line[0].vat_rate || 0) !== 0) {
+      throw new Mismatch(`${target.number} is no longer one line of € ${from.toFixed(2)}`);
+    }
+    const now = await rompslomp.updateExpense(target.id, { expense: { invoice_lines: [{ id: line[0].id, price_per_unit: to.toFixed(2) }] } });
+    if (cents(expenseTotal(now)) !== cents(to)) throw new RompslompWebError(`${target.number} was not set to € ${to.toFixed(2)}`);
+  }
+
   if (!dry || verify) {
     if (!web?.configured) throw new RompslompWebError("Linking needs ROMPSLOMP_WEB_EMAIL and ROMPSLOMP_WEB_PASSWORD on this service.");
     // Per rule, and per account booked to: one kind that always fails (the Mollie loan, 05–15-12-2026)
@@ -525,7 +548,7 @@ export async function runLinking({ deps, dry = true, verify = false, limit = Inf
         } else if (verify) {
           if (row.target.kind !== "account") {
             const kind = row.target.kind === "invoice" ? "earning" : "expense";
-            const choice = choosePick(await web.pick(kind, payment.id, row.target.number, "all"), row);
+            const choice = choosePick(await web.pick(kind, payment.id, row.target.number, "all"), row.adjust ? { ...row, amount: -row.adjust.from } : row);
             if (!choice.pick) throw new Mismatch(choice.error);
           }
           result = { ok: true };
@@ -544,6 +567,7 @@ export async function runLinking({ deps, dry = true, verify = false, limit = Inf
             }
           }
         } else {
+          if (row.adjust) await setExpense(row.target, row.adjust);
           const kind = row.target.kind === "invoice" ? "earning" : "expense";
           const choice = choosePick(await web.pick(kind, payment.id, row.target.number, "all"), row);
           if (!choice.pick) throw new Mismatch(choice.error);
