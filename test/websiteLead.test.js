@@ -1,0 +1,63 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import express from "express";
+import { createLimiter, createWebsiteLead, isWebsiteOrigin, readLead } from "../websiteLead.js";
+
+const good = { name: "Test", email: "test@example.com", company: "Shop, shop.example", message: "Hi\nthere" };
+
+async function withServer(options, run) {
+  const sent = [];
+  const app = express();
+  app.use(express.json());
+  app.use(createWebsiteLead({ from: "a@lojiq.io", to: "inbox@lojiq.io", sendMail: async (mail) => sent.push(mail), ...options }));
+  const server = app.listen(0);
+  const url = `http://127.0.0.1:${server.address().port}/api/website/lead`;
+  const post = (body) => fetch(url, { method: "POST", headers: { "Content-Type": "application/json", Origin: "https://lojiq.io" }, body: JSON.stringify(body) });
+  try { await run({ post, sent, url }); } finally { server.close(); }
+}
+
+test("a request goes to our inbox, with the visitor as reply-to only", () => withServer({}, async ({ post, sent }) => {
+  const res = await post({ ...good, to: "stranger@example.com" });
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get("access-control-allow-origin"), "https://lojiq.io");
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].to, "inbox@lojiq.io");
+  assert.equal(sent[0].replyTo, good.email);
+  assert.match(sent[0].text, /Hi\nthere/);
+}));
+
+test("the hidden field drops the mail", () => withServer({}, async ({ post, sent }) => {
+  assert.equal((await post({ ...good, website: "spam" })).status, 200);
+  assert.equal(sent.length, 0);
+}));
+
+test("a failed mail is reported, never shown as sent", () => withServer({ sendMail: async () => { throw new Error("no"); } }, async ({ post }) => {
+  assert.equal((await post(good)).status, 502);
+}));
+
+test("too many requests are refused", () => withServer({ allow: createLimiter({ perVisitor: 1 }) }, async ({ post, sent }) => {
+  await post(good);
+  assert.equal((await post(good)).status, 429);
+  assert.equal(sent.length, 1);
+}));
+
+test("the browser may ask first", () => withServer({}, async ({ url }) => {
+  const res = await fetch(url, { method: "OPTIONS", headers: { Origin: "https://evil.example" } });
+  assert.equal(res.status, 204);
+  assert.equal(res.headers.get("access-control-allow-origin"), null);
+}));
+
+test("fields are checked", () => {
+  assert.ok(readLead({ ...good, email: "nope" }).error);
+  assert.ok(readLead({ ...good, name: " " }).error);
+  assert.ok(readLead({ ...good, name: ["x"] }).error);
+  assert.ok(readLead({ ...good, message: "x".repeat(4001) }).error);
+  assert.equal(readLead({ ...good, company: "Shop\r\nBcc: x" }).lead.company, "Shop Bcc: x");
+});
+
+test("only our own site", () => {
+  assert.ok(isWebsiteOrigin("https://www.lojiq.io"));
+  assert.ok(isWebsiteOrigin("https://lojiq-website-ab12.onrender.com"));
+  assert.ok(!isWebsiteOrigin("https://lojiq.io.evil.com"));
+  assert.ok(!isWebsiteOrigin(undefined));
+});

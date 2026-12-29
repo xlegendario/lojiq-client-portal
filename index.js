@@ -10,6 +10,7 @@ import cron from "node-cron";
 import { apiAccessPagePath, createApiAccess } from "./apiAccess.js";
 import { adminPagePath, createAdminPortal } from "./admin/adminRouter.js";
 import { createPartnerPortal, partnerPagePath } from "./partner/partnerPortal.js";
+import { createWebsiteLead } from "./websiteLead.js";
 import { createAuditLog } from "./admin/adminAudit.js";
 import { createSavedFilters } from "./admin/adminFilters.js";
 import { suggestedItems } from "./shelfSuggested.js";
@@ -99,6 +100,9 @@ const {
   SENDGRID_API_KEY,
   APP_PUBLIC_BASE_URL = "https://lojiq-client-portal.onrender.com",
   RESET_EMAIL_FROM,
+
+  // Where the "Book a call" form on lojiq.io arrives.
+  WEBSITE_LEAD_TO = "info@lojiq.io",
   KICKZ_PORTAL_BASE_URL = "https://kickzcaviar.com",
   DISCORD_UPDATES_BASE_URL = "https://airtable-discord-updates.onrender.com",
   COUNTER_OFFERS_SECRET,
@@ -189,6 +193,9 @@ const apiAccess = createApiAccess({
 
 app.use(apiAccess.router);
 app.use(apiAccess.errorHandler);
+
+// The "Book a call" form on lojiq.io. See websiteLead.js.
+app.use(createWebsiteLead({ sendMail: sendInvoiceMail, from: RESET_EMAIL_FROM, to: WEBSITE_LEAD_TO }));
 
 /*
  * Partner dashboard: /partner and /api/partner, for suppliers whose pairs are
