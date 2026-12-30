@@ -39,6 +39,14 @@ test("what a visitor types is shown as text, never as markup", () => withServer(
   assert.match(leadHtml({ ...good, message: "" }), /No message left/);
 }));
 
+test("the store's website is optional", () => withServer({}, async ({ post, sent }) => {
+  assert.equal((await post({ ...good, storeUrl: "shop.example" })).status, 200);
+  assert.match(sent[0].html, /Website<[^]*shop\.example/);
+  assert.match(sent[0].text, /Website: shop\.example/);
+  assert.equal((await post(good)).status, 200);
+  assert.ok(!sent[1].html.includes(">Website<"));
+}));
+
 test("the hidden field drops the mail", () => withServer({}, async ({ post, sent }) => {
   assert.equal((await post({ ...good, website: "spam" })).status, 200);
   assert.equal(sent.length, 0);
