@@ -119,8 +119,8 @@ test("only our own site", () => {
 const numbers = { email: "test@example.com", orders: 200, value: 180, margin: 15, sourced: 25, minutes: 20 };
 
 test("the calculator adds up", () => {
-  const { revenue, profit, hours, year } = calculate(numbers);
-  assert.deepEqual([revenue, profit, Math.round(hours), year], [3600, 540, 17, 10500]);
+  const { revenue, profit, hours } = calculate(numbers);
+  assert.deepEqual([revenue, profit, Math.round(hours)], [3600, 540, 17]);
 });
 
 test("a calculation goes to us and the result to the visitor", () => withServer({ confirms: () => true }, async ({ calc, sent }) => {
@@ -129,8 +129,11 @@ test("a calculation goes to us and the result to the visitor", () => withServer(
   assert.deepEqual(await res.json(), { ok: true, mailed: true });
   assert.deepEqual(sent.map((mail) => mail.to), ["inbox@lojiq.io", numbers.email]);
   assert.match(sent[0].text, /News by email: Yes/);
-  assert.match(sent[1].text, /€10,500 a year/);
-  assert.match(sent[1].html, /€10,500 a year/);
+  // A year is worked out before rounding: 16.67 hours a month is 200 a year, not 204
+  assert.match(sent[1].text, /gross profit: €6,480 a year/);
+  assert.match(sent[1].text, /time savings: 200 hours a year/);
+  assert.match(sent[1].html, /€6,480/);
+  assert.ok(!/business value|€20 per/.test(sent[1].text + sent[1].html));
   const [report] = sent[1].attachments;
   assert.equal(report.filename, "Lojiq - Your Growth Report.pdf");
   assert.equal(report.type, "application/pdf");
@@ -153,8 +156,11 @@ test("the report is one page, also with the smallest and largest numbers", async
     const mail = await resultMail(input);
     const pdf = await getDocument({ data: new Uint8Array(Buffer.from(mail.attachments[0].content, "base64")), verbosity: 0 }).promise;
     assert.equal(pdf.numPages, 1);
-    const words = (await (await pdf.getPage(1)).getTextContent()).items.map((item) => item.str).join(" ");
-    assert.ok(words.includes(`€${calculate(input).year.toLocaleString("en-US")} a year`), words.slice(0, 200));
+    const { items } = await (await pdf.getPage(1)).getTextContent();
+    const words = items.map((item) => item.str).join(" ");
+    for (const { str, transform, width } of items) assert.ok(transform[4] >= 43 && transform[4] + width <= 552, `"${str}" runs outside the margin`);
+    const fonts = Buffer.from(mail.attachments[0].content, "base64").toString("latin1");
+    assert.ok(/FontFile2/.test(fonts) && !/\/BaseFont \/Helvetica/.test(fonts), "the font must travel inside the PDF");
     assert.match(words, /not guaranteed results/);
     // The mail and the report show the same amounts, and the button in the report works
     for (const amount of mail.text.match(/€[\d,]+|[\d,]+ hours/g)) assert.ok(words.includes(amount), amount);

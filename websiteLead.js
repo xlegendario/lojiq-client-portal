@@ -112,11 +112,11 @@ export const CONFIRMATION = {
 };
 
 /*
- * The calculator. The website does the same sum in src/components/Calculator.tsx
- * (GROWTH, HOUR, STOCK and the limits): change both together.
+ * The calculator. The sum is only here; the website checks the same limits in
+ * its sliders (src/components/Calculator.tsx). GROWTH is an assumption, STOCK
+ * was measured on 30 December 2026.
  */
 const GROWTH = 0.1;
-const HOUR_VALUE = 20;
 const STOCK = { value: 43_000, models: 44 };
 const LIMITS = { orders: [0, 2000], value: [50, 500], margin: [1, 50], sourced: [0, 100], minutes: [5, 90] };
 
@@ -138,7 +138,7 @@ export function calculate({ orders, value, margin, sourced, minutes }) {
   const revenue = orders * GROWTH * value;
   const profit = revenue * (margin / 100);
   const hours = (orders * (sourced / 100) * minutes) / 60;
-  return { revenue, profit, hours, year: Math.round(((profit + hours * HOUR_VALUE) * 12) / 100) * 100 };
+  return { revenue, profit, hours };
 }
 
 const number = (n) => Math.round(n).toLocaleString("en-US");
@@ -152,11 +152,16 @@ const inputRows = (input) => [
   ["Time spent on each sourced pair", `${number(input.minutes)} min`]
 ];
 
+const yearRows = (result) => [
+  ["Potential extra gross profit", euro(result.profit * 12)],
+  ["Potential time savings", `${number(result.hours * 12)} hours`]
+];
+
 const resultRows = (result) => [
-  ["Extra revenue", `${euro(result.revenue)} a month`],
-  ["Extra profit", `${euro(result.profit)} a month`],
-  ["Time back", `${number(result.hours)} hours a month`],
-  ["Stock you don't have to buy", `${euro(STOCK.value)}+`]
+  ["Potential extra monthly revenue", euro(result.revenue)],
+  ["Potential extra monthly gross profit", euro(result.profit)],
+  ["Potential monthly time savings", `${number(result.hours)} hours`],
+  ["Stock you don't need to buy upfront", `${euro(STOCK.value)}+`]
 ];
 
 const plainRows = (rows) => rows.map(([label, value]) => `${label}: ${value}`).join("\n");
@@ -171,16 +176,11 @@ const tableRows = (rows) => `          <table role="presentation" width="100%" c
 
 const RESULT_WHY = "You're receiving this email because a growth estimate was requested using your email address on lojiq.io. If this wasn't you, you can safely ignore this email.";
 
+const TAGLINE = "More profit. Less manual work. More time to grow your business.";
+
 export async function resultMail(input) {
   const result = calculate(input);
-  const report = await growthReport({ input, result, growth: GROWTH, hourValue: HOUR_VALUE, stock: STOCK });
-  const rows = [
-    ["Potential extra revenue", `${euro(result.revenue)} a month`],
-    ["Potential extra gross profit", `${euro(result.profit)} a month`],
-    ["Estimated sourcing time saved", `${number(result.hours)} hours a month`],
-    ["Illustrative stock investment avoided", `${euro(STOCK.value)}+`]
-  ];
-
+  const report = await growthReport({ input, result, growth: GROWTH, stock: STOCK });
   return {
     subject: "Your personalised Lojiq growth estimate",
     text: [
@@ -188,10 +188,10 @@ export async function resultMail(input) {
       "",
       "Based on the numbers you shared with us, here's an estimate of what Lojiq could mean for your business.",
       "",
-      `Your estimated annual business value: ${euro(result.year)} a year`,
-      "Potential additional gross profit combined with the value of your time savings.",
+      ...yearRows(result).map(([label, value]) => `${label}: ${value} a year`),
+      TAGLINE,
       "",
-      plainRows(rows),
+      plainRows(resultRows(result)),
       "",
       "Your personalised growth report",
       "We've attached your full report, including a detailed breakdown of your results and how to get started with Lojiq.",
@@ -212,13 +212,14 @@ export async function resultMail(input) {
       footer: RESULT_WHY,
       body: `          <h1 style="margin:0 0 8px;color:#101828;font-size:22px;line-height:1.3;">Your store's potential with Lojiq</h1>
           <p style="margin:0 0 18px;color:#344054;font-size:15px;line-height:1.55;">Based on the numbers you shared with us, here's an estimate of what Lojiq could mean for your business.</p>
-          <div style="background:#4F65F6;background-image:linear-gradient(90deg,#3B82F0,#4F65F6);border-radius:12px;padding:18px 20px;">
-            <p style="margin:0 0 4px;color:#FFFFFF;font-size:14px;">Your estimated annual business value</p>
-            <p style="margin:0 0 6px;color:#FFFFFF;font-size:30px;line-height:1.2;font-weight:700;">${euro(result.year)} a year</p>
-            <p style="margin:0;color:#FFFFFF;font-size:13px;line-height:1.45;">Potential additional gross profit combined with the value of your time savings.</p>
+          <div style="background:#4F65F6;background-image:linear-gradient(90deg,#3B82F0,#4F65F6);border-radius:12px;padding:10px 20px 16px;">${yearRows(result).map(([label, value]) => `
+            <div style="display:inline-block;width:48%;min-width:200px;vertical-align:top;">
+              <p style="margin:8px 0 2px;color:#FFFFFF;font-size:14px;">${label}</p>
+              <p style="margin:0;color:#FFFFFF;font-size:28px;line-height:1.2;font-weight:700;white-space:nowrap;">${value} <span style="font-size:14px;font-weight:400;">a year</span></p>
+            </div>`).join("")}
           </div>
-          <div style="height:6px;line-height:6px;">&nbsp;</div>
-${tableRows(rows)}          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:20px 0 24px;background:#F4F6FB;border-radius:12px;"><tr>
+          <p style="margin:12px 0 4px;color:#101828;font-size:14px;line-height:1.5;font-weight:600;text-align:center;">${TAGLINE}</p>
+${tableRows(resultRows(result))}          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:20px 0 24px;background:#F4F6FB;border-radius:12px;"><tr>
             <td width="40" style="padding:16px 0 16px 16px;vertical-align:top;">
               <div style="width:38px;height:46px;background:#FFFFFF;border:1px solid #CBD3E6;border-top:5px solid #3B6FF5;border-radius:5px;color:#3B6FF5;font-size:12px;line-height:46px;font-weight:700;text-align:center;">PDF</div>
             </td>
@@ -243,7 +244,7 @@ ${tableRows(rows)}          <table role="presentation" width="100%" cellpadding=
 
 export function calculationLeadMail({ email, input, news }) {
   const result = calculate(input);
-  const rows = [["News by email", news ? "Yes" : "No"], ...inputRows(input), ...resultRows(result), ["Worth per year", euro(result.year)]];
+  const rows = [["News by email", news ? "Yes" : "No"], ...inputRows(input), ...resultRows(result), ...yearRows(result).map(([label, value]) => [`${label} a year`, value])];
   const reply = `mailto:${encodeURIComponent(email)}?subject=${encodeURIComponent("Your Lojiq growth estimate")}`;
 
   return {
