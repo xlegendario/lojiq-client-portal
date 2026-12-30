@@ -135,9 +135,11 @@ test("a calculation goes to us and the result to the visitor", () => withServer(
   assert.match(sent[1].html, /€6,480/);
   // 200 hours at €20, shown apart from the profit and never added to it
   for (const body of [sent[1].text, sent[1].html]) {
-    assert.match(body, /Equivalent to €4,000 in time value/);
-    assert.match(body, /estimated at €20 per hour/);
-    assert.match(body, /across 44 of our best-selling styles/);
+    assert.match(body, /Estimated value: €4,000/);
+    assert.match(body, /Based on €20 per hour saved/);
+    assert.match(body, /€333 in estimated time value/);
+    assert.match(body, /Just 44 of our best-selling styles, with one pair per available size/);
+    assert.match(body, /Our full catalogue includes 9,700\+ styles/);
     assert.ok(!/10,480|10,500/.test(body));
   }
   const [report] = sent[1].attachments;

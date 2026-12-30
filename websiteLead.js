@@ -118,7 +118,7 @@ export const CONFIRMATION = {
  */
 const GROWTH = 0.1;
 const HOUR_VALUE = 20; // Euros an hour of the store's time is worth, an estimate
-const STOCK = { value: 43_000, models: 44 };
+const STOCK = { value: 43_000, models: 44, catalogue: 9_700 };
 const LIMITS = { orders: [0, 2000], value: [50, 500], margin: [1, 50], sourced: [0, 100], minutes: [5, 90] };
 
 export function readCalculation(body) {
@@ -158,21 +158,21 @@ const yearRows = (result) => [
   ["Potential time savings", `${number(result.hours * 12)} hours`]
 ];
 
-const timeValue = (result) => `Equivalent to ${euro(result.hours * 12 * HOUR_VALUE)} in time value`;
-const TIME_NOTE = `Time value is estimated at €${HOUR_VALUE} per hour.`;
+const timeValue = (result) => `Estimated value: ${euro(result.hours * 12 * HOUR_VALUE)}`;
+const TIME_NOTE = `Based on €${HOUR_VALUE} per hour saved.`;
 
 const resultRows = (result) => [
   ["Potential extra monthly revenue", euro(result.revenue)],
   ["Potential extra monthly gross profit", euro(result.profit)],
-  ["Potential monthly time savings", `${number(result.hours)} hours`],
-  ["Stock you don't need to buy upfront", `${euro(STOCK.value)}+`, `Based on one pair per available size across ${STOCK.models} of our best-selling styles.`]
+  ["Potential monthly time savings", `${number(result.hours)} hours`, `${euro(result.hours * HOUR_VALUE)} in estimated time value`],
+  ["Stock you don't need to buy upfront", `${euro(STOCK.value)}+`, `Just ${STOCK.models} of our best-selling styles, with one pair per available size.\nOur full catalogue includes ${number(STOCK.catalogue)}+ styles.`]
 ];
 
 const plainRows = (rows) => rows.map(([label, value, note]) => `${label}: ${value}${note ? `\n(${note})` : ""}`).join("\n");
 
 const tableRows = (rows) => `          <table role="presentation" width="100%" cellpadding="0" cellspacing="0">${rows.map(([label, value, note]) => `
             <tr>
-              <td style="padding:12px 0;border-bottom:1px solid #E8EBF2;color:#667085;font-size:14px;">${label}${note ? `<br><span style="font-size:12px;line-height:1.4;">${note}</span>` : ""}</td>
+              <td style="padding:12px 0;border-bottom:1px solid #E8EBF2;color:#667085;font-size:14px;">${label}${note ? `<br><span style="font-size:12px;line-height:1.4;">${note.replace("\n", "<br>")}</span>` : ""}</td>
               <td align="right" style="white-space:nowrap;padding:12px 0 12px 12px;border-bottom:1px solid #E8EBF2;color:#101828;font-size:15px;font-weight:600;">${value}</td>
             </tr>`).join("")}
           </table>
@@ -193,7 +193,7 @@ export async function resultMail(input) {
       "Based on the numbers you shared with us, here's an estimate of what Lojiq could mean for your business.",
       "",
       ...yearRows(result).map(([label, value]) => `${label}: ${value} a year`),
-      `${timeValue(result)}. ${TIME_NOTE}`,
+      `${timeValue(result)} (${TIME_NOTE})`,
       TAGLINE,
       "",
       plainRows(resultRows(result)),
@@ -221,9 +221,9 @@ export async function resultMail(input) {
             <div style="display:inline-block;width:48%;min-width:200px;vertical-align:top;">
               <p style="margin:8px 0 2px;color:#FFFFFF;font-size:14px;">${label}</p>
               <p style="margin:0;color:#FFFFFF;font-size:28px;line-height:1.2;font-weight:700;white-space:nowrap;">${value} <span style="font-size:14px;font-weight:400;">a year</span></p>${i === 1 ? `
-              <p style="margin:4px 0 0;color:#FFFFFF;font-size:13px;line-height:1.4;font-weight:700;white-space:nowrap;">${timeValue(result)}</p>` : ""}
+              <p style="margin:4px 0 0;color:#FFFFFF;font-size:13px;line-height:1.4;font-weight:700;white-space:nowrap;">${timeValue(result)}</p>
+              <p style="margin:2px 0 0;color:#E3EAFF;font-size:12px;line-height:1.4;">${TIME_NOTE}</p>` : ""}
             </div>`).join("")}
-            <p style="margin:12px 0 0;color:#E3EAFF;font-size:12px;line-height:1.4;">${TIME_NOTE}</p>
           </div>
           <p style="margin:12px 0 4px;color:#101828;font-size:14px;line-height:1.5;font-weight:600;text-align:center;">${TAGLINE}</p>
 ${tableRows(resultRows(result))}          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:20px 0 24px;background:#F4F6FB;border-radius:12px;"><tr>

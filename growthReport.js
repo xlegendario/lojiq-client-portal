@@ -53,7 +53,9 @@ export function growthReport({ input, result, growth, hourValue, stock, date = n
     doc.roundedRect(x, y, width, height, 10).fill(COLOR.card);
     text(label, x + 14, y + 11, { size: 8.5, color: COLOR.grey, width: width - 28, lineGap: 1 });
     amount(value, x + 14, doc.y + 2, width - 28, { size: 19 });
-    text(note, x + 14, y + height - (note.length > 34 ? 32 : 21), { size: 8, color: COLOR.grey, width: width - 28, lineGap: 1 });
+    const small = { width: width - 28, lineGap: 1 };
+    doc.font("normal").fontSize(8);
+    text(note, x + 14, y + height - 11 - doc.heightOfString(note, small), { size: 8, color: COLOR.grey, ...small });
   };
 
   const heading = (value, y) => text(value, LEFT, y, { size: 13, bold: true });
@@ -68,8 +70,8 @@ export function growthReport({ input, result, growth, hourValue, stock, date = n
   // The two results to remember
   const hero = 138;
   const half = (WIDTH - GAP) / 2;
-  doc.roundedRect(LEFT, hero, WIDTH, 124, 14).fill(brand(LEFT, hero, WIDTH));
-  doc.moveTo(LEFT + WIDTH / 2, hero + 18).lineTo(LEFT + WIDTH / 2, hero + 96).lineWidth(1).strokeOpacity(0.4).stroke("#FFFFFF").strokeOpacity(1);
+  doc.roundedRect(LEFT, hero, WIDTH, 118, 14).fill(brand(LEFT, hero, WIDTH));
+  doc.moveTo(LEFT + WIDTH / 2, hero + 18).lineTo(LEFT + WIDTH / 2, hero + 100).lineWidth(1).strokeOpacity(0.4).stroke("#FFFFFF").strokeOpacity(1);
   [
     ["Potential extra gross profit", euro(result.profit * 12)],
     ["Potential time savings", `${number(result.hours * 12)} hours`]
@@ -80,29 +82,30 @@ export function growthReport({ input, result, growth, hourValue, stock, date = n
     text("a year", x, hero + 66, { size: 11, color: "#FFFFFF" });
   });
   // Shown next to the hours, never added to the profit
-  text(`Equivalent to ${euro(result.hours * 12 * hourValue)} in time value`, LEFT + 22 + WIDTH / 2, hero + 82, { size: 10, bold: true, color: "#FFFFFF" });
-  text(`Time value is estimated at €${hourValue} per hour.`, LEFT + 22, hero + 105, { size: 8, color: "#E3EAFF" });
+  text(`Estimated value: ${euro(result.hours * 12 * hourValue)}`, LEFT + 22 + WIDTH / 2, hero + 82, { size: 10, bold: true, color: "#FFFFFF" });
+  text(`Based on €${hourValue} per hour saved.`, LEFT + 22 + WIDTH / 2, hero + 97, { size: 8, color: "#E3EAFF" });
 
   // Online Consignment
-  let y = 276;
-  const third = (WIDTH - GAP * 2) / 3;
+  let y = 270;
+  const wide = 189; // The stock card explains the most
+  const narrow = (WIDTH - GAP * 2 - wide) / 2;
   heading("Online Consignment: expand your sales potential", y);
-  text("Expand your catalogue with available consignment stock. You only pay for a pair once your customer buys it.", LEFT, y + 18, { size: 9, color: COLOR.grey, width: WIDTH });
+  text("Expand your catalogue with available consignment stock. You only pay for a pair once your customer buys it.", LEFT, y + 18, { size: 8.4, color: COLOR.grey, width: WIDTH });
   y += 36;
-  card(LEFT, y, third, 98, "Potential extra\nmonthly revenue", euro(result.revenue), `With ${growth * 100}% more orders`);
-  card(LEFT + third + GAP, y, third, 98, "Potential extra\nmonthly gross profit", euro(result.profit), `At your ${number(input.margin)}% margin`);
-  card(LEFT + (third + GAP) * 2, y, third, 98, "Stock you don't need\nto buy upfront", `${euro(stock.value)}+`, `Example: one pair per available size across ${stock.models} best-selling styles.`);
+  card(LEFT, y, narrow, 109, "Potential extra\nmonthly revenue", euro(result.revenue), `With ${growth * 100}% more orders`);
+  card(LEFT + narrow + GAP, y, narrow, 109, "Potential extra\nmonthly gross profit", euro(result.profit), `At your ${number(input.margin)}% margin`);
+  card(LEFT + (narrow + GAP) * 2, y, wide, 109, "Stock you don't need\nto buy upfront", `${euro(stock.value)}+`, `Just ${stock.models} of our best-selling styles, with one pair per available size.\nOur full catalogue includes ${number(stock.catalogue)}+ styles.`);
 
   // Auto-Sourcing
-  y += 112;
+  y += 123;
   heading("Auto-Sourcing: reclaim your time", y);
-  text("We handle sourcing and fulfilment across Europe, Asia and the USA, giving you more time to focus on growing your business.", LEFT, y + 18, { size: 9, color: COLOR.grey, width: WIDTH, lineGap: 1 });
-  y += 47;
-  card(LEFT, y, half, 72, "Pairs you currently source yourself", number(input.orders * (input.sourced / 100)), "A month");
-  card(LEFT + half + GAP, y, half, 72, "Potential monthly time savings", `${number(result.hours)} hours`, `At ${number(input.minutes)} minutes per pair`);
+  text("We handle sourcing and fulfilment across Europe, Asia and the USA, giving you more time to focus on growing your business.", LEFT, y + 18, { size: 8.4, color: COLOR.grey, width: WIDTH });
+  y += 36;
+  card(LEFT, y, half, 84, "Pairs you currently source yourself", number(input.orders * (input.sourced / 100)), "A month");
+  card(LEFT + half + GAP, y, half, 84, "Potential monthly time savings", `${number(result.hours)} hours`, `${euro(result.hours * hourValue)} in estimated time value\nAt ${number(input.minutes)} minutes per pair`);
 
   // Their numbers and what happens next
-  y += 85;
+  y += 97;
   heading("Your store today", y);
   [
     ["Monthly orders", number(input.orders)],
@@ -111,7 +114,7 @@ export function growthReport({ input, result, growth, hourValue, stock, date = n
     ["Orders you need to source", `${number(input.sourced)}%`],
     ["Time spent on each sourced pair", `${number(input.minutes)} min`]
   ].forEach(([label, value], i) => {
-    const row = y + 22 + i * 21;
+    const row = y + 22 + i * 20;
     text(label, LEFT, row + 5, { size: 10, color: COLOR.grey, lineBreak: false });
     text(value, LEFT, row + 5, { size: 10, bold: true, width: half - 14, align: "right" });
     doc.moveTo(LEFT, row + 20).lineTo(LEFT + half - 14, row + 20).lineWidth(0.7).stroke(COLOR.line);
