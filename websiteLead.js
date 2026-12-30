@@ -1,15 +1,18 @@
 import express from "express";
 
 /*
- * The "Book a call" form on lojiq.io.
+ * The "Book a call" form and the calculator on lojiq.io.
  *
  * The website is static files, so it cannot send mail itself. It posts here
  * and the request goes to Lojiq's own inbox; nothing is stored. The visitor
  * gets one confirmation with fixed text, at most twice an hour per address.
+ * The calculator mails the visitor their result, worked out here from numbers.
  */
 
 const FIELDS = { name: 120, email: 200, phone: 40, company: 250, storeUrl: 250, message: 4000 };
 const HOUR = 60 * 60 * 1000;
+
+const EMAIL = /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/;
 
 const oneLine = (value) => value.replace(/[\r\n\t]+/g, " ").trim();
 
@@ -23,7 +26,7 @@ export function readLead(body) {
   }
 
   if (!lead.name || !lead.company) return { error: "Please fill in your name and your store." };
-  if (!/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(lead.email)) return { error: "Please check your email address." };
+  if (!EMAIL.test(lead.email)) return { error: "Please check your email address." };
 
   return { lead };
 }
@@ -107,6 +110,128 @@ export const CONFIRMATION = {
   })
 };
 
+/*
+ * The calculator. The website does the same sum in src/components/Calculator.tsx
+ * (GROWTH, HOUR, STOCK and the limits): change both together.
+ */
+const GROWTH = 0.1;
+const HOUR_VALUE = 20;
+const STOCK = { value: 43_000, models: 44 };
+const LIMITS = { orders: [0, 2000], value: [50, 500], margin: [1, 50], sourced: [0, 100], minutes: [5, 90] };
+
+export function readCalculation(body) {
+  const email = typeof body?.email === "string" ? body.email.trim() : "";
+  if (email.length > FIELDS.email || !EMAIL.test(email)) return { error: "Please check your email address." };
+
+  const input = {};
+  for (const [field, [min, max]] of Object.entries(LIMITS)) {
+    const value = body[field];
+    if (typeof value !== "number" || !(value >= min && value <= max)) return { error: "Please check your numbers." };
+    input[field] = value;
+  }
+
+  return { email, input, news: body.news === true };
+}
+
+export function calculate({ orders, value, margin, sourced, minutes }) {
+  const revenue = orders * GROWTH * value;
+  const profit = revenue * (margin / 100);
+  const hours = (orders * (sourced / 100) * minutes) / 60;
+  return { revenue, profit, hours, year: Math.round(((profit + hours * HOUR_VALUE) * 12) / 100) * 100 };
+}
+
+const number = (n) => Math.round(n).toLocaleString("en-US");
+const euro = (n) => `€${number(n)}`;
+
+const inputRows = (input) => [
+  ["Orders per month", number(input.orders)],
+  ["Average order value", euro(input.value)],
+  ["Profit margin", `${number(input.margin)}%`],
+  ["Orders for pairs not in stock", `${number(input.sourced)}%`],
+  ["Time per pair", `${number(input.minutes)} min`]
+];
+
+const resultRows = (result) => [
+  ["Extra revenue", `${euro(result.revenue)} a month`],
+  ["Extra profit", `${euro(result.profit)} a month`],
+  ["Time back", `${number(result.hours)} hours a month`],
+  ["Stock you don't have to buy", `${euro(STOCK.value)}+`]
+];
+
+const plainRows = (rows) => rows.map(([label, value]) => `${label}: ${value}`).join("\n");
+
+const tableRows = (rows) => `          <table role="presentation" width="100%" cellpadding="0" cellspacing="0">${rows.map(([label, value]) => `
+            <tr>
+              <td style="padding:12px 0;border-bottom:1px solid #E8EBF2;color:#667085;font-size:14px;">${label}</td>
+              <td align="right" style="padding:12px 0;border-bottom:1px solid #E8EBF2;color:#101828;font-size:15px;font-weight:600;">${value}</td>
+            </tr>`).join("")}
+          </table>
+`;
+
+const WHY = "You get this email because this address was filled in on lojiq.io. Wasn't that you? Then you can ignore it.";
+
+export function resultMail(input) {
+  const result = calculate(input);
+  const note = `These are estimates based on your numbers, ${GROWTH * 100}% more orders and €${HOUR_VALUE} per hour of your time. Your result can be higher or lower. The stock amount is one pair per available size of ${STOCK.models} best sellers in our network.`;
+
+  return {
+    subject: "Your Lojiq results",
+    text: [
+      `Lojiq could be worth ${euro(result.year)} a year to your store.`,
+      "",
+      plainRows(resultRows(result)),
+      "",
+      "Based on your numbers:",
+      plainRows(inputRows(input)),
+      "",
+      note,
+      "",
+      "Want to know what this looks like for your store? Book a call: https://lojiq.io/#contact",
+      "Or just reply to this email.",
+      "",
+      "Team Lojiq",
+      "",
+      WHY
+    ].join("\n"),
+    html: mailShell({
+      title: "Your Lojiq results",
+      footer: WHY,
+      body: `          <h1 style="margin:0 0 16px;color:#101828;font-size:22px;line-height:1.3;">Your Lojiq results</h1>
+          <div style="background:#EEF3FF;border-radius:12px;padding:20px;">
+            <p style="margin:0 0 4px;color:#475467;font-size:14px;">What Lojiq could be worth to you</p>
+            <p style="margin:0 0 4px;color:#3B5BF0;font-size:30px;line-height:1.2;font-weight:700;">${euro(result.year)} a year</p>
+            <p style="margin:0;color:#475467;font-size:14px;">Your extra profit plus the value of your time</p>
+          </div>
+          <div style="height:10px;line-height:10px;">&nbsp;</div>
+${tableRows(resultRows(result))}          <table role="presentation" cellpadding="0" cellspacing="0" style="margin:24px 0 10px;"><tr>
+            <td style="background:#3B6FF5;border-radius:10px;"><a href="https://lojiq.io/#contact" style="display:inline-block;padding:13px 22px;color:#FFFFFF;font-size:15px;font-weight:700;text-decoration:none;">Book a call</a></td>
+          </tr></table>
+          <p style="margin:0 0 28px;color:#344054;font-size:15px;line-height:1.6;">See what this looks like for your store. Questions? Just reply to this email.</p>
+          <p style="margin:0 0 2px;color:#101828;font-size:15px;font-weight:600;">Your numbers</p>
+${tableRows(inputRows(input))}          <p style="margin:16px 0 0;color:#667085;font-size:13px;line-height:1.5;">${note}</p>
+`
+    })
+  };
+}
+
+export function calculationLeadMail({ email, input, news }) {
+  const result = calculate(input);
+  const rows = [["News by email", news ? "Yes" : "No"], ...inputRows(input), ...resultRows(result), ["Worth per year", euro(result.year)]];
+  const reply = `mailto:${encodeURIComponent(email)}?subject=${encodeURIComponent("Your Lojiq results")}`;
+
+  return {
+    subject: `Calculator: ${email}, ${number(input.orders)} orders a month`,
+    text: ["Someone used the calculator on lojiq.io", "", `Email: ${email}`, plainRows(rows)].join("\n"),
+    html: mailShell({
+      title: "New calculator result",
+      footer: "Sent through the calculator on lojiq.io",
+      body: `          <h1 style="margin:0 0 6px;color:#101828;font-size:22px;line-height:1.3;">New calculator result</h1>
+          <p style="margin:0 0 16px;color:#667085;font-size:15px;line-height:1.5;"><a href="${reply}" style="color:#3B6FF5;text-decoration:none;font-weight:600;">${escapeHtml(email)}</a> worked out what Lojiq could do for their store.</p>
+${tableRows(rows)}`
+    })
+  };
+}
+
 // "all", or a list of addresses while testing. Empty means no confirmation is sent.
 export function confirmsTo(setting) {
   const list = String(setting || "").toLowerCase().split(",").map((item) => item.trim()).filter(Boolean);
@@ -129,11 +254,12 @@ export function createLimiter({ perVisitor = 5, total = 60, now = Date.now } = {
   };
 }
 
-export function createWebsiteLead({ sendMail, from, to, confirms = () => false, allow = createLimiter(), allowConfirm = createLimiter({ perVisitor: 2 }) }) {
+export function createWebsiteLead({ sendMail, from, to, confirms = () => false, allow = createLimiter(), allowConfirm = createLimiter({ perVisitor: 2 }), allowResult = createLimiter({ perVisitor: 2 }) }) {
   const router = express.Router();
   const route = "/api/website/lead";
+  const calculatorRoute = "/api/website/calculator";
 
-  router.use(route, (req, res, next) => {
+  router.use([route, calculatorRoute], (req, res, next) => {
     res.vary("Origin");
     if (isWebsiteOrigin(req.headers.origin)) {
       res.set({
@@ -188,6 +314,35 @@ export function createWebsiteLead({ sendMail, from, to, confirms = () => false, 
     } catch (err) {
       console.error("Website confirmation not sent:", err.message);
     }
+  });
+
+  router.post(calculatorRoute, async (req, res) => {
+    if (req.body?.website) return res.json({ ok: true, mailed: true });
+
+    const { error, ...calculation } = readCalculation(req.body);
+    if (error) return res.status(400).json({ error });
+
+    const visitor = String(req.headers["x-forwarded-for"] || req.ip || "").split(",")[0].trim();
+    if (!allow(visitor)) return res.status(429).json({ error: "Too many requests." });
+
+    try {
+      await sendMail({ to, from: { email: mailAddress(from), name: "Lojiq website" }, replyTo: calculation.email, ...calculationLeadMail(calculation) });
+    } catch (err) {
+      console.error("Calculator lead not sent:", err.message);
+      return res.status(502).json({ error: "Your results could not be emailed." });
+    }
+
+    // The page says whether the result was mailed, so it waits for this one.
+    let mailed = false;
+    if (confirms(calculation.email) && allowResult(calculation.email.toLowerCase())) {
+      try {
+        await sendMail({ to: calculation.email, from: { email: mailAddress(from), name: "Lojiq" }, replyTo: to, ...resultMail(calculation.input) });
+        mailed = true;
+      } catch (err) {
+        console.error("Calculator result not sent:", err.message);
+      }
+    }
+    res.json({ ok: true, mailed });
   });
 
   return router;

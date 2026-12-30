@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import express from "express";
-import { confirmsTo, createLimiter, createWebsiteLead, isWebsiteOrigin, leadHtml, mailAddress, readLead } from "../websiteLead.js";
+import { calculate, confirmsTo, createLimiter, createWebsiteLead, isWebsiteOrigin, leadHtml, mailAddress, readCalculation, readLead } from "../websiteLead.js";
 
 const good = { name: "Test", email: "test@example.com", company: "Shop, shop.example", message: "Hi\nthere" };
 
@@ -13,7 +13,8 @@ async function withServer(options, run) {
   const server = app.listen(0);
   const url = `http://127.0.0.1:${server.address().port}/api/website/lead`;
   const post = (body) => fetch(url, { method: "POST", headers: { "Content-Type": "application/json", Origin: "https://lojiq.io" }, body: JSON.stringify(body) });
-  try { await run({ post, sent, url }); } finally { server.close(); }
+  const calc = (body) => fetch(url.replace("lead", "calculator"), { method: "POST", headers: { "Content-Type": "application/json", Origin: "https://lojiq.io" }, body: JSON.stringify(body) });
+  try { await run({ post, calc, sent, url }); } finally { server.close(); }
 }
 
 test("a request goes to our inbox, with the visitor as reply-to only", () => withServer({}, async ({ post, sent }) => {
@@ -114,3 +115,40 @@ test("only our own site", () => {
   assert.ok(!isWebsiteOrigin("https://lojiq.io.evil.com"));
   assert.ok(!isWebsiteOrigin(undefined));
 });
+
+const numbers = { email: "test@example.com", orders: 200, value: 180, margin: 15, sourced: 25, minutes: 20 };
+
+test("the calculator adds up", () => {
+  const { revenue, profit, hours, year } = calculate(numbers);
+  assert.deepEqual([revenue, profit, Math.round(hours), year], [3600, 540, 17, 10500]);
+});
+
+test("a calculation goes to us and the result to the visitor", () => withServer({ confirms: () => true }, async ({ calc, sent }) => {
+  const res = await calc({ ...numbers, news: true, message: "evil.example" });
+  assert.equal(res.headers.get("access-control-allow-origin"), "https://lojiq.io");
+  assert.deepEqual(await res.json(), { ok: true, mailed: true });
+  assert.deepEqual(sent.map((mail) => mail.to), ["inbox@lojiq.io", numbers.email]);
+  assert.match(sent[0].text, /News by email: Yes/);
+  assert.match(sent[1].text, /€10,500 a year/);
+  assert.match(sent[1].html, /€10,500 a year/);
+  assert.ok(!/evil/.test(JSON.stringify(sent)));
+}));
+
+test("the page hears it when the result was not mailed", () => withServer({}, async ({ calc, sent }) => {
+  assert.deepEqual(await (await calc(numbers)).json(), { ok: true, mailed: false });
+  assert.equal(sent.length, 1);
+}));
+
+test("one address gets at most two results an hour", () => withServer({ confirms: () => true }, async ({ calc, sent }) => {
+  for (let i = 0; i < 3; i++) await calc(numbers);
+  assert.equal(sent.filter((mail) => mail.to === numbers.email).length, 2);
+}));
+
+test("calculator input is checked", () => withServer({}, async ({ calc, sent }) => {
+  for (const bad of [{ email: "nope" }, { email: ["a@b.nl"] }, { orders: "200" }, { orders: 1e9 }, { margin: null }]) {
+    assert.ok(readCalculation({ ...numbers, ...bad }).error);
+    assert.equal((await calc({ ...numbers, ...bad })).status, 400);
+  }
+  await calc({ ...numbers, website: "spam" });
+  assert.equal(sent.length, 0);
+}));
