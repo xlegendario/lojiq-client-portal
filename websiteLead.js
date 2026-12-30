@@ -9,7 +9,7 @@ import express from "express";
  * cannot be used to send mail to strangers.
  */
 
-const FIELDS = { name: 120, email: 200, company: 250, storeUrl: 250, message: 4000 };
+const FIELDS = { name: 120, email: 200, phone: 40, company: 250, storeUrl: 250, message: 4000 };
 const HOUR = 60 * 60 * 1000;
 
 const oneLine = (value) => value.replace(/[\r\n\t]+/g, " ").trim();
@@ -60,7 +60,7 @@ export function leadHtml(lead) {
         <tr><td style="padding:28px;">
           <h1 style="margin:0 0 6px;color:#101828;font-size:22px;line-height:1.3;">New call request</h1>
           <p style="margin:0 0 16px;color:#667085;font-size:15px;line-height:1.5;">Someone wants to talk about their store.</p>
-          <table role="presentation" width="100%" cellpadding="0" cellspacing="0">${row("Store", escapeHtml(lead.company))}${lead.storeUrl ? row("Website", escapeHtml(lead.storeUrl)) : ""}${row("Name", escapeHtml(lead.name))}${row("Email", `<a href="${reply}" style="color:#3B6FF5;text-decoration:none;">${escapeHtml(lead.email)}</a>`)}
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0">${row("Store", escapeHtml(lead.company))}${lead.storeUrl ? row("Website", escapeHtml(lead.storeUrl)) : ""}${row("Name", escapeHtml(lead.name))}${row("Email", `<a href="${reply}" style="color:#3B6FF5;text-decoration:none;">${escapeHtml(lead.email)}</a>`)}${lead.phone ? row("Phone", escapeHtml(lead.phone)) : ""}
           </table>
           <p style="margin:20px 0 8px;color:#667085;font-size:14px;">Message</p>
           <div style="background:#F6F8FC;border-radius:10px;padding:16px;color:#101828;font-size:15px;line-height:1.6;word-break:break-word;">${escapeHtml(lead.message || "No message left.").replace(/\r?\n/g, "<br>")}</div>
@@ -130,6 +130,7 @@ export function createWebsiteLead({ sendMail, from, to, allow = createLimiter() 
           "",
           `Name: ${lead.name}`,
           `Email: ${lead.email}`,
+          `Phone: ${lead.phone || "(none given)"}`,
           `Store: ${lead.company}`,
           `Website: ${lead.storeUrl || "(none given)"}`,
           "",

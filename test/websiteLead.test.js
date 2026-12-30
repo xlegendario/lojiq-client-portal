@@ -47,6 +47,12 @@ test("the store's website is optional", () => withServer({}, async ({ post, sent
   assert.ok(!sent[1].html.includes(">Website<"));
 }));
 
+test("a phone number is passed on", () => withServer({}, async ({ post, sent }) => {
+  await post({ ...good, phone: "+31 6 00000000" });
+  assert.match(sent[0].html, /Phone<[^]*\+31 6 00000000/);
+  assert.match(sent[0].text, /Phone: \+31 6 00000000/);
+}));
+
 test("the hidden field drops the mail", () => withServer({}, async ({ post, sent }) => {
   assert.equal((await post({ ...good, website: "spam" })).status, 200);
   assert.equal(sent.length, 0);
