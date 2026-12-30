@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import express from "express";
-import { createLimiter, createWebsiteLead, isWebsiteOrigin, readLead } from "../websiteLead.js";
+import { createLimiter, createWebsiteLead, isWebsiteOrigin, mailAddress, readLead } from "../websiteLead.js";
 
 const good = { name: "Test", email: "test@example.com", company: "Shop, shop.example", message: "Hi\nthere" };
 
@@ -24,6 +24,12 @@ test("a request goes to our inbox, with the visitor as reply-to only", () => wit
   assert.equal(sent[0].to, "inbox@lojiq.io");
   assert.equal(sent[0].replyTo, good.email);
   assert.match(sent[0].text, /Hi\nthere/);
+}));
+
+test("the sender may be set with a name around it", () => withServer({ from: "Lojiq Portal <a@lojiq.io>" }, async ({ post, sent }) => {
+  await post(good);
+  assert.equal(sent[0].from.email, "a@lojiq.io");
+  assert.equal(mailAddress("a@lojiq.io"), "a@lojiq.io");
 }));
 
 test("the hidden field drops the mail", () => withServer({}, async ({ post, sent }) => {

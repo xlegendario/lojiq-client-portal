@@ -29,6 +29,12 @@ export function readLead(body) {
   return { lead };
 }
 
+// The setting may be written as "Lojiq <noreply@example.com>"; SendGrid's API wants the bare address.
+export function mailAddress(value) {
+  const text = String(value || "").trim().replace(/^["']|["']$/g, "");
+  return (text.match(/<([^<>]+)>/)?.[1] ?? text).trim();
+}
+
 export function isWebsiteOrigin(origin) {
   return /^https:\/\/((www\.)?lojiq\.io|lojiq-website(-[a-z0-9]+)*\.onrender\.com)$/.test(origin || "");
 }
@@ -75,7 +81,7 @@ export function createWebsiteLead({ sendMail, from, to, allow = createLimiter() 
     try {
       await sendMail({
         to,
-        from: { email: from, name: "Lojiq website" },
+        from: { email: mailAddress(from), name: "Lojiq website" },
         replyTo: lead.email,
         subject: `Call request: ${lead.company}`,
         text: [
