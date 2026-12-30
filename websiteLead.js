@@ -117,6 +117,7 @@ export const CONFIRMATION = {
  * was measured on 30 December 2026.
  */
 const GROWTH = 0.1;
+const HOUR_VALUE = 20; // Euros an hour of the store's time is worth, an estimate
 const STOCK = { value: 43_000, models: 44 };
 const LIMITS = { orders: [0, 2000], value: [50, 500], margin: [1, 50], sourced: [0, 100], minutes: [5, 90] };
 
@@ -157,18 +158,21 @@ const yearRows = (result) => [
   ["Potential time savings", `${number(result.hours * 12)} hours`]
 ];
 
+const timeValue = (result) => `Equivalent to ${euro(result.hours * 12 * HOUR_VALUE)} in time value`;
+const TIME_NOTE = `Time value is estimated at €${HOUR_VALUE} per hour.`;
+
 const resultRows = (result) => [
   ["Potential extra monthly revenue", euro(result.revenue)],
   ["Potential extra monthly gross profit", euro(result.profit)],
   ["Potential monthly time savings", `${number(result.hours)} hours`],
-  ["Stock you don't need to buy upfront", `${euro(STOCK.value)}+`]
+  ["Stock you don't need to buy upfront", `${euro(STOCK.value)}+`, `Based on one pair per available size across ${STOCK.models} of our best-selling styles.`]
 ];
 
-const plainRows = (rows) => rows.map(([label, value]) => `${label}: ${value}`).join("\n");
+const plainRows = (rows) => rows.map(([label, value, note]) => `${label}: ${value}${note ? `\n(${note})` : ""}`).join("\n");
 
-const tableRows = (rows) => `          <table role="presentation" width="100%" cellpadding="0" cellspacing="0">${rows.map(([label, value]) => `
+const tableRows = (rows) => `          <table role="presentation" width="100%" cellpadding="0" cellspacing="0">${rows.map(([label, value, note]) => `
             <tr>
-              <td style="padding:12px 0;border-bottom:1px solid #E8EBF2;color:#667085;font-size:14px;">${label}</td>
+              <td style="padding:12px 0;border-bottom:1px solid #E8EBF2;color:#667085;font-size:14px;">${label}${note ? `<br><span style="font-size:12px;line-height:1.4;">${note}</span>` : ""}</td>
               <td align="right" style="white-space:nowrap;padding:12px 0 12px 12px;border-bottom:1px solid #E8EBF2;color:#101828;font-size:15px;font-weight:600;">${value}</td>
             </tr>`).join("")}
           </table>
@@ -180,7 +184,7 @@ const TAGLINE = "More profit. Less manual work. More time to grow your business.
 
 export async function resultMail(input) {
   const result = calculate(input);
-  const report = await growthReport({ input, result, growth: GROWTH, stock: STOCK });
+  const report = await growthReport({ input, result, growth: GROWTH, hourValue: HOUR_VALUE, stock: STOCK });
   return {
     subject: "Your personalised Lojiq growth estimate",
     text: [
@@ -189,6 +193,7 @@ export async function resultMail(input) {
       "Based on the numbers you shared with us, here's an estimate of what Lojiq could mean for your business.",
       "",
       ...yearRows(result).map(([label, value]) => `${label}: ${value} a year`),
+      `${timeValue(result)}. ${TIME_NOTE}`,
       TAGLINE,
       "",
       plainRows(resultRows(result)),
@@ -212,11 +217,13 @@ export async function resultMail(input) {
       footer: RESULT_WHY,
       body: `          <h1 style="margin:0 0 8px;color:#101828;font-size:22px;line-height:1.3;">Your store's potential with Lojiq</h1>
           <p style="margin:0 0 18px;color:#344054;font-size:15px;line-height:1.55;">Based on the numbers you shared with us, here's an estimate of what Lojiq could mean for your business.</p>
-          <div style="background:#4F65F6;background-image:linear-gradient(90deg,#3B82F0,#4F65F6);border-radius:12px;padding:10px 20px 16px;">${yearRows(result).map(([label, value]) => `
+          <div style="background:#4F65F6;background-image:linear-gradient(90deg,#3B82F0,#4F65F6);border-radius:12px;padding:10px 20px 16px;">${yearRows(result).map(([label, value], i) => `
             <div style="display:inline-block;width:48%;min-width:200px;vertical-align:top;">
               <p style="margin:8px 0 2px;color:#FFFFFF;font-size:14px;">${label}</p>
-              <p style="margin:0;color:#FFFFFF;font-size:28px;line-height:1.2;font-weight:700;white-space:nowrap;">${value} <span style="font-size:14px;font-weight:400;">a year</span></p>
+              <p style="margin:0;color:#FFFFFF;font-size:28px;line-height:1.2;font-weight:700;white-space:nowrap;">${value} <span style="font-size:14px;font-weight:400;">a year</span></p>${i === 1 ? `
+              <p style="margin:4px 0 0;color:#FFFFFF;font-size:13px;line-height:1.4;font-weight:700;white-space:nowrap;">${timeValue(result)}</p>` : ""}
             </div>`).join("")}
+            <p style="margin:12px 0 0;color:#E3EAFF;font-size:12px;line-height:1.4;">${TIME_NOTE}</p>
           </div>
           <p style="margin:12px 0 4px;color:#101828;font-size:14px;line-height:1.5;font-weight:600;text-align:center;">${TAGLINE}</p>
 ${tableRows(resultRows(result))}          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:20px 0 24px;background:#F4F6FB;border-radius:12px;"><tr>

@@ -133,7 +133,13 @@ test("a calculation goes to us and the result to the visitor", () => withServer(
   assert.match(sent[1].text, /gross profit: €6,480 a year/);
   assert.match(sent[1].text, /time savings: 200 hours a year/);
   assert.match(sent[1].html, /€6,480/);
-  assert.ok(!/business value|€20 per/.test(sent[1].text + sent[1].html));
+  // 200 hours at €20, shown apart from the profit and never added to it
+  for (const body of [sent[1].text, sent[1].html]) {
+    assert.match(body, /Equivalent to €4,000 in time value/);
+    assert.match(body, /estimated at €20 per hour/);
+    assert.match(body, /across 44 of our best-selling styles/);
+    assert.ok(!/10,480|10,500/.test(body));
+  }
   const [report] = sent[1].attachments;
   assert.equal(report.filename, "Lojiq - Your Growth Report.pdf");
   assert.equal(report.type, "application/pdf");
