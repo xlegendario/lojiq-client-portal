@@ -1,4 +1,5 @@
 import express from "express";
+import { growthReport } from "./growthReport.js";
 
 /*
  * The "Book a call" form and the calculator on lojiq.io.
@@ -6,7 +7,7 @@ import express from "express";
  * The website is static files, so it cannot send mail itself. It posts here
  * and the request goes to Lojiq's own inbox; nothing is stored. The visitor
  * gets one confirmation with fixed text, at most twice an hour per address.
- * The calculator mails the visitor their result, worked out here from numbers.
+ * The calculator mails the visitor their result as a PDF, made here from numbers.
  */
 
 const FIELDS = { name: 120, email: 200, phone: 40, company: 250, storeUrl: 250, message: 4000 };
@@ -170,21 +171,17 @@ const tableRows = (rows) => `          <table role="presentation" width="100%" c
 
 const WHY = "You get this email because this address was filled in on lojiq.io. Wasn't that you? Then you can ignore it.";
 
-export function resultMail(input) {
+export async function resultMail(input) {
   const result = calculate(input);
-  const note = `These are estimates, not guaranteed results. They are based on your numbers, ${GROWTH * 100}% more orders and €${HOUR_VALUE} per hour of your time. The stock amount is one pair per available size of ${STOCK.models} best sellers in our network.`;
+  const report = await growthReport({ input, result, growth: GROWTH, hourValue: HOUR_VALUE, stock: STOCK });
 
   return {
-    subject: "Your Lojiq growth estimate",
+    subject: "Your Lojiq growth report",
     text: [
+      "Your growth report is attached to this email.",
+      "",
       `Your estimated annual potential with Lojiq: ${euro(result.year)} a year.`,
-      "",
-      plainRows(resultRows(result)),
-      "",
-      "Based on your numbers:",
-      plainRows(inputRows(input)),
-      "",
-      note,
+      "This is an estimate based on your numbers, not a guaranteed result.",
       "",
       "Want to know what this looks like for your store? Book a call: https://lojiq.io/#contact",
       "Or just reply to this email.",
@@ -194,23 +191,22 @@ export function resultMail(input) {
       WHY
     ].join("\n"),
     html: mailShell({
-      title: "Your Lojiq growth estimate",
+      title: "Your Lojiq growth report",
       footer: WHY,
-      body: `          <h1 style="margin:0 0 16px;color:#101828;font-size:22px;line-height:1.3;">Your growth estimate</h1>
+      body: `          <h1 style="margin:0 0 10px;color:#101828;font-size:22px;line-height:1.3;">Your growth report is ready</h1>
+          <p style="margin:0 0 18px;color:#344054;font-size:16px;line-height:1.6;">We worked out what Lojiq could mean for your store. You'll find the full report in the PDF attached to this email.</p>
           <div style="background:#EEF3FF;border-radius:12px;padding:20px;">
             <p style="margin:0 0 4px;color:#475467;font-size:14px;">Your estimated annual potential</p>
             <p style="margin:0 0 4px;color:#3B5BF0;font-size:30px;line-height:1.2;font-weight:700;">${euro(result.year)} a year</p>
-            <p style="margin:0;color:#475467;font-size:14px;">Estimated extra profit plus the value of your time</p>
+            <p style="margin:0;color:#475467;font-size:14px;">An estimate based on your numbers, not a guaranteed result</p>
           </div>
-          <div style="height:10px;line-height:10px;">&nbsp;</div>
-${tableRows(resultRows(result))}          <table role="presentation" cellpadding="0" cellspacing="0" style="margin:24px 0 10px;"><tr>
+          <table role="presentation" cellpadding="0" cellspacing="0" style="margin:24px 0 14px;"><tr>
             <td style="background:#3B6FF5;border-radius:10px;"><a href="https://lojiq.io/#contact" style="display:inline-block;padding:13px 22px;color:#FFFFFF;font-size:15px;font-weight:700;text-decoration:none;">Book a call</a></td>
           </tr></table>
-          <p style="margin:0 0 28px;color:#344054;font-size:15px;line-height:1.6;">See what this looks like for your store. Questions? Just reply to this email.</p>
-          <p style="margin:0 0 2px;color:#101828;font-size:15px;font-weight:600;">Your numbers</p>
-${tableRows(inputRows(input))}          <p style="margin:16px 0 0;color:#667085;font-size:13px;line-height:1.5;">${note}</p>
+          <p style="margin:0;color:#344054;font-size:15px;line-height:1.6;">Want to go through it together? Book a call or just reply to this email.</p>
 `
-    })
+    }),
+    attachments: [{ content: report.toString("base64"), filename: "Lojiq-growth-report.pdf", type: "application/pdf", disposition: "attachment" }]
   };
 }
 
@@ -336,7 +332,7 @@ export function createWebsiteLead({ sendMail, from, to, confirms = () => false, 
     let mailed = false;
     if (confirms(calculation.email) && allowResult(calculation.email.toLowerCase())) {
       try {
-        await sendMail({ to: calculation.email, from: { email: mailAddress(from), name: "Lojiq" }, replyTo: to, ...resultMail(calculation.input) });
+        await sendMail({ to: calculation.email, from: { email: mailAddress(from), name: "Lojiq" }, replyTo: to, ...(await resultMail(calculation.input)) });
         mailed = true;
       } catch (err) {
         console.error("Calculator result not sent:", err.message);

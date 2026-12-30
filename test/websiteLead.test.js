@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import express from "express";
-import { calculate, confirmsTo, createLimiter, createWebsiteLead, isWebsiteOrigin, leadHtml, mailAddress, readCalculation, readLead } from "../websiteLead.js";
+import { calculate, confirmsTo, createLimiter, createWebsiteLead, isWebsiteOrigin, leadHtml, mailAddress, readCalculation, readLead, resultMail } from "../websiteLead.js";
 
 const good = { name: "Test", email: "test@example.com", company: "Shop, shop.example", message: "Hi\nthere" };
 
@@ -131,6 +131,10 @@ test("a calculation goes to us and the result to the visitor", () => withServer(
   assert.match(sent[0].text, /News by email: Yes/);
   assert.match(sent[1].text, /€10,500 a year/);
   assert.match(sent[1].html, /€10,500 a year/);
+  const [report] = sent[1].attachments;
+  assert.equal(report.type, "application/pdf");
+  assert.equal(Buffer.from(report.content, "base64").subarray(0, 5).toString(), "%PDF-");
+  assert.equal(sent[0].attachments, undefined);
   assert.ok(!/evil/.test(JSON.stringify(sent)));
 }));
 
@@ -138,6 +142,21 @@ test("the page hears it when the result was not mailed", () => withServer({}, as
   assert.deepEqual(await (await calc(numbers)).json(), { ok: true, mailed: false });
   assert.equal(sent.length, 1);
 }));
+
+test("the report is one page, also with the smallest and largest numbers", async () => {
+  const { getDocument } = await import("pdfjs-dist/legacy/build/pdf.mjs");
+  for (const input of [
+    { orders: 0, value: 50, margin: 1, sourced: 0, minutes: 5 },
+    { orders: 2000, value: 500, margin: 50, sourced: 100, minutes: 90 }
+  ]) {
+    const mail = await resultMail(input);
+    const pdf = await getDocument({ data: new Uint8Array(Buffer.from(mail.attachments[0].content, "base64")), verbosity: 0 }).promise;
+    assert.equal(pdf.numPages, 1);
+    const words = (await (await pdf.getPage(1)).getTextContent()).items.map((item) => item.str).join(" ");
+    assert.ok(words.includes(`€${calculate(input).year.toLocaleString("en-US")} a year`), words.slice(0, 200));
+    assert.match(words, /not guaranteed results/);
+  }
+});
 
 test("one address gets at most two results an hour", () => withServer({ confirms: () => true }, async ({ calc, sent }) => {
   for (let i = 0; i < 3; i++) await calc(numbers);
