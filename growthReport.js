@@ -90,7 +90,7 @@ export function growthReport({ input, result, growth, hourValue, stock, date = n
     ["Average order value", euro(input.value)],
     ["Average profit margin", `${number(input.margin)}%`],
     ["Orders you need to source", `${number(input.sourced)}%`],
-    ["Time spent sourcing each pair", `${number(input.minutes)} min`]
+    ["Time spent on each sourced pair", `${number(input.minutes)} min`]
   ].forEach(([label, value], i) => {
     const row = y + 22 + i * 21;
     text(label, LEFT, row + 5, { size: 10, color: COLOR.grey, lineBreak: false });

@@ -149,7 +149,7 @@ const inputRows = (input) => [
   ["Average order value", euro(input.value)],
   ["Average profit margin", `${number(input.margin)}%`],
   ["Orders you need to source", `${number(input.sourced)}%`],
-  ["Time spent sourcing each pair", `${number(input.minutes)} min`]
+  ["Time spent on each sourced pair", `${number(input.minutes)} min`]
 ];
 
 const resultRows = (result) => [
