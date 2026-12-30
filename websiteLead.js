@@ -144,11 +144,11 @@ const number = (n) => Math.round(n).toLocaleString("en-US");
 const euro = (n) => `€${number(n)}`;
 
 const inputRows = (input) => [
-  ["Orders per month", number(input.orders)],
+  ["Monthly orders", number(input.orders)],
   ["Average order value", euro(input.value)],
-  ["Profit margin", `${number(input.margin)}%`],
-  ["Orders for pairs not in stock", `${number(input.sourced)}%`],
-  ["Time per pair", `${number(input.minutes)} min`]
+  ["Average profit margin", `${number(input.margin)}%`],
+  ["Orders you need to source", `${number(input.sourced)}%`],
+  ["Time spent sourcing each pair", `${number(input.minutes)} min`]
 ];
 
 const resultRows = (result) => [
@@ -172,12 +172,12 @@ const WHY = "You get this email because this address was filled in on lojiq.io. 
 
 export function resultMail(input) {
   const result = calculate(input);
-  const note = `These are estimates based on your numbers, ${GROWTH * 100}% more orders and €${HOUR_VALUE} per hour of your time. Your result can be higher or lower. The stock amount is one pair per available size of ${STOCK.models} best sellers in our network.`;
+  const note = `These are estimates, not guaranteed results. They are based on your numbers, ${GROWTH * 100}% more orders and €${HOUR_VALUE} per hour of your time. The stock amount is one pair per available size of ${STOCK.models} best sellers in our network.`;
 
   return {
-    subject: "Your Lojiq results",
+    subject: "Your Lojiq growth estimate",
     text: [
-      `Lojiq could be worth ${euro(result.year)} a year to your store.`,
+      `Your estimated annual potential with Lojiq: ${euro(result.year)} a year.`,
       "",
       plainRows(resultRows(result)),
       "",
@@ -194,13 +194,13 @@ export function resultMail(input) {
       WHY
     ].join("\n"),
     html: mailShell({
-      title: "Your Lojiq results",
+      title: "Your Lojiq growth estimate",
       footer: WHY,
-      body: `          <h1 style="margin:0 0 16px;color:#101828;font-size:22px;line-height:1.3;">Your Lojiq results</h1>
+      body: `          <h1 style="margin:0 0 16px;color:#101828;font-size:22px;line-height:1.3;">Your growth estimate</h1>
           <div style="background:#EEF3FF;border-radius:12px;padding:20px;">
-            <p style="margin:0 0 4px;color:#475467;font-size:14px;">What Lojiq could be worth to you</p>
+            <p style="margin:0 0 4px;color:#475467;font-size:14px;">Your estimated annual potential</p>
             <p style="margin:0 0 4px;color:#3B5BF0;font-size:30px;line-height:1.2;font-weight:700;">${euro(result.year)} a year</p>
-            <p style="margin:0;color:#475467;font-size:14px;">Your extra profit plus the value of your time</p>
+            <p style="margin:0;color:#475467;font-size:14px;">Estimated extra profit plus the value of your time</p>
           </div>
           <div style="height:10px;line-height:10px;">&nbsp;</div>
 ${tableRows(resultRows(result))}          <table role="presentation" cellpadding="0" cellspacing="0" style="margin:24px 0 10px;"><tr>
@@ -217,7 +217,7 @@ ${tableRows(inputRows(input))}          <p style="margin:16px 0 0;color:#667085;
 export function calculationLeadMail({ email, input, news }) {
   const result = calculate(input);
   const rows = [["News by email", news ? "Yes" : "No"], ...inputRows(input), ...resultRows(result), ["Worth per year", euro(result.year)]];
-  const reply = `mailto:${encodeURIComponent(email)}?subject=${encodeURIComponent("Your Lojiq results")}`;
+  const reply = `mailto:${encodeURIComponent(email)}?subject=${encodeURIComponent("Your Lojiq growth estimate")}`;
 
   return {
     subject: `Calculator: ${email}, ${number(input.orders)} orders a month`,
