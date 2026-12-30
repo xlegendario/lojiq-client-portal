@@ -35,6 +35,47 @@ export function mailAddress(value) {
   return (text.match(/<([^<>]+)>/)?.[1] ?? text).trim();
 }
 
+const escapeHtml = (value) =>
+  value.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+
+// Inline styles and tables only: that is what mail programs understand.
+export function leadHtml(lead) {
+  const reply = `mailto:${encodeURIComponent(lead.email)}?subject=${encodeURIComponent("Your call with Lojiq")}`;
+  const row = (label, value) => `
+          <tr>
+            <td style="padding:12px 0;border-bottom:1px solid #E8EBF2;color:#667085;font-size:14px;width:76px;vertical-align:top;">${label}</td>
+            <td style="padding:12px 0;border-bottom:1px solid #E8EBF2;color:#101828;font-size:15px;font-weight:600;word-break:break-word;">${value}</td>
+          </tr>`;
+
+  return `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>New call request</title></head>
+<body style="margin:0;padding:0;background:#F3F5F9;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#F3F5F9;">
+    <tr><td align="center" style="padding:24px 12px;">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:#FFFFFF;border-radius:14px;overflow:hidden;font-family:Arial,Helvetica,sans-serif;">
+        <tr><td style="background:#0B0F1A;padding:22px 28px;">
+          <img src="https://portal.lojiq.io/logo.png" width="121" height="42" alt="Lojiq" style="display:block;border:0;color:#FFFFFF;font-size:22px;font-weight:700;">
+        </td></tr>
+        <tr><td style="padding:28px;">
+          <h1 style="margin:0 0 6px;color:#101828;font-size:22px;line-height:1.3;">New call request</h1>
+          <p style="margin:0 0 16px;color:#667085;font-size:15px;line-height:1.5;">Someone wants to talk about their store.</p>
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0">${row("Store", escapeHtml(lead.company))}${row("Name", escapeHtml(lead.name))}${row("Email", `<a href="${reply}" style="color:#3B6FF5;text-decoration:none;">${escapeHtml(lead.email)}</a>`)}
+          </table>
+          <p style="margin:20px 0 8px;color:#667085;font-size:14px;">Message</p>
+          <div style="background:#F6F8FC;border-radius:10px;padding:16px;color:#101828;font-size:15px;line-height:1.6;word-break:break-word;">${escapeHtml(lead.message || "No message left.").replace(/\r?\n/g, "<br>")}</div>
+          <table role="presentation" cellpadding="0" cellspacing="0" style="margin-top:24px;"><tr>
+            <td style="background:#3B6FF5;border-radius:10px;"><a href="${reply}" style="display:inline-block;padding:13px 22px;color:#FFFFFF;font-size:15px;font-weight:700;text-decoration:none;">Reply by email</a></td>
+          </tr></table>
+        </td></tr>
+        <tr><td style="padding:16px 28px;border-top:1px solid #E8EBF2;color:#98A2B3;font-size:12px;line-height:1.5;">Sent through the contact form on lojiq.io</td></tr>
+      </table>
+    </td></tr>
+  </table>
+</body>
+</html>`;
+}
+
 export function isWebsiteOrigin(origin) {
   return /^https:\/\/((www\.)?lojiq\.io|lojiq-website(-[a-z0-9]+)*\.onrender\.com)$/.test(origin || "");
 }
@@ -92,7 +133,8 @@ export function createWebsiteLead({ sendMail, from, to, allow = createLimiter() 
           `Store: ${lead.company}`,
           "",
           lead.message || "(no message)"
-        ].join("\n")
+        ].join("\n"),
+        html: leadHtml(lead)
       });
       res.json({ ok: true });
     } catch (err) {

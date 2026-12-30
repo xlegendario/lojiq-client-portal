@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import express from "express";
-import { createLimiter, createWebsiteLead, isWebsiteOrigin, mailAddress, readLead } from "../websiteLead.js";
+import { createLimiter, createWebsiteLead, isWebsiteOrigin, leadHtml, mailAddress, readLead } from "../websiteLead.js";
 
 const good = { name: "Test", email: "test@example.com", company: "Shop, shop.example", message: "Hi\nthere" };
 
@@ -30,6 +30,13 @@ test("the sender may be set with a name around it", () => withServer({ from: "Lo
   await post(good);
   assert.equal(sent[0].from.email, "a@lojiq.io");
   assert.equal(mailAddress("a@lojiq.io"), "a@lojiq.io");
+}));
+
+test("what a visitor types is shown as text, never as markup", () => withServer({}, async ({ post, sent }) => {
+  await post({ ...good, company: "<img src=x>", message: "<b>a</b>\nb" });
+  assert.ok(!sent[0].html.includes("<img src=x>"));
+  assert.match(sent[0].html, /&lt;b&gt;a&lt;\/b&gt;<br>b/);
+  assert.match(leadHtml({ ...good, message: "" }), /No message left/);
 }));
 
 test("the hidden field drops the mail", () => withServer({}, async ({ post, sent }) => {
