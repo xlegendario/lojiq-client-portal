@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import express from "express";
-import { createLimiter, createWebsiteLead, isWebsiteOrigin, leadHtml, mailAddress, readLead } from "../websiteLead.js";
+import { confirmsTo, createLimiter, createWebsiteLead, isWebsiteOrigin, leadHtml, mailAddress, readLead } from "../websiteLead.js";
 
 const good = { name: "Test", email: "test@example.com", company: "Shop, shop.example", message: "Hi\nthere" };
 
@@ -52,6 +52,32 @@ test("a phone number is passed on", () => withServer({}, async ({ post, sent }) 
   assert.match(sent[0].html, /Phone<[^]*\+31 6 00000000/);
   assert.match(sent[0].text, /Phone: \+31 6 00000000/);
 }));
+
+test("the visitor gets a confirmation with fixed text only", () => withServer({ confirms: confirmsTo("all") }, async ({ post, sent }) => {
+  await post({ ...good, name: "Buy pills", message: "evil.example" });
+  await new Promise((done) => setTimeout(done, 20));
+  assert.equal(sent.length, 2);
+  assert.equal(sent[1].to, good.email);
+  assert.equal(sent[1].replyTo, "inbox@lojiq.io");
+  assert.ok(!/pills|evil/i.test(sent[1].html + sent[1].text + sent[1].subject));
+  await post(good);
+  await post(good);
+  await new Promise((done) => setTimeout(done, 20));
+  assert.equal(sent.filter((mail) => mail.to === good.email).length, 2);
+}));
+
+test("a failed confirmation does not fail the request", () => {
+  let n = 0;
+  return withServer({ confirms: () => true, sendMail: async () => { if (++n === 2) throw new Error("no"); } }, async ({ post }) => {
+    assert.equal((await post(good)).status, 200);
+  });
+});
+
+test("confirmations are off until switched on", () => {
+  assert.ok(!confirmsTo(undefined)("a@b.nl"));
+  assert.ok(confirmsTo("x@y.nl, A@b.nl")("a@B.nl"));
+  assert.ok(!confirmsTo("a@b.nl")("c@b.nl"));
+});
 
 test("the hidden field drops the mail", () => withServer({}, async ({ post, sent }) => {
   assert.equal((await post({ ...good, website: "spam" })).status, 200);
