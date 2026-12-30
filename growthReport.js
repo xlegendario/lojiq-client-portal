@@ -20,7 +20,7 @@ export function growthReport({ input, result, growth, hourValue, stock, date = n
   const doc = new PDFDocument({
     size: "A4",
     margin: 0,
-    info: { Title: "Your Lojiq growth estimate", Author: "Lojiq" }
+    info: { Title: "Your personalised growth report", Author: "Lojiq" }
   });
   const chunks = [];
   const done = new Promise((resolve, reject) => {
@@ -36,54 +36,55 @@ export function growthReport({ input, result, growth, hourValue, stock, date = n
 
   const card = (x, y, width, height, label, value, note) => {
     doc.roundedRect(x, y, width, height, 10).fill(COLOR.card);
-    text(label, x + 14, y + 13, { size: 9.5, color: COLOR.grey, width: width - 28 });
-    text(value, x + 14, y + 29, { size: 20, bold: true, width: width - 28, lineBreak: false });
-    text(note, x + 14, y + 54, { size: 9, color: COLOR.grey, width: width - 28, lineGap: 1.5 });
+    text(label, x + 14, y + 12, { size: 9, color: COLOR.grey, width: width - 28 });
+    text(value, x + 14, y + 26, { size: 20, bold: true, width: width - 28, lineBreak: false });
+    text(note, x + 14, y + 50, { size: 9, color: COLOR.grey, width: width - 28, lineGap: 1.5 });
   };
 
   const heading = (value, y) => text(value, LEFT, y, { size: 13, bold: true });
 
   // Header
-  doc.rect(0, 0, PAGE.width, 226).fill(COLOR.dark);
-  doc.image(LOGO, LEFT - 4, 30, { width: 104 });
-  text(date.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "Europe/Amsterdam" }), LEFT, 44, { size: 9.5, color: "#A9B4C8", width: WIDTH, align: "right" });
-  text("Your growth estimate", LEFT, 92, { size: 27, bold: true, color: "#FFFFFF" });
-  text("What Lojiq could mean for your store, based on your own numbers.", LEFT, 127, { size: 11.5, color: "#C3CBDB" });
+  doc.rect(0, 0, PAGE.width, 206).fill(COLOR.dark);
+  doc.image(LOGO, LEFT - 4, 24, { width: 104 });
+  text(date.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "Europe/Amsterdam" }), LEFT, 38, { size: 9.5, color: "#A9B4C8", width: WIDTH, align: "right" });
+  text("Your personalised growth report", LEFT, 82, { size: 26, bold: true, color: "#FFFFFF" });
+  text("Discover what Lojiq could mean for your store, based on your own numbers.", LEFT, 116, { size: 11.5, color: "#C3CBDB" });
 
   // The one number to remember
-  const hero = 162;
-  doc.roundedRect(LEFT, hero, WIDTH, 104, 14).fill(brand(LEFT, hero, WIDTH));
-  text("Your estimated annual potential", LEFT + 22, hero + 24, { size: 11.5, color: "#FFFFFF" });
-  text(`${euro(result.year)} a year`, LEFT + 22, hero + 43, { size: 34, bold: true, color: "#FFFFFF", lineBreak: false });
-  const side = LEFT + WIDTH - 178;
-  doc.moveTo(side - 16, hero + 20).lineTo(side - 16, hero + 84).lineWidth(1).strokeOpacity(0.4).stroke("#FFFFFF").strokeOpacity(1);
-  text("Extra profit", side, hero + 20, { size: 9.5, color: "#FFFFFF" });
-  text(`${euro(result.profit * 12)} a year`, side, hero + 32, { size: 13, bold: true, color: "#FFFFFF" });
-  text("Value of your time", side, hero + 56, { size: 9.5, color: "#FFFFFF" });
-  text(`${euro(result.hours * hourValue * 12)} a year`, side, hero + 68, { size: 13, bold: true, color: "#FFFFFF" });
+  const hero = 148;
+  doc.roundedRect(LEFT, hero, WIDTH, 102, 14).fill(brand(LEFT, hero, WIDTH));
+  text("Your estimated annual business value", LEFT + 22, hero + 23, { size: 11.5, color: "#FFFFFF" });
+  text(`${euro(result.year)} a year`, LEFT + 22, hero + 42, { size: 34, bold: true, color: "#FFFFFF", lineBreak: false });
+  const side = LEFT + WIDTH - 162;
+  doc.moveTo(side - 14, hero + 20).lineTo(side - 14, hero + 82).lineWidth(1).strokeOpacity(0.4).stroke("#FFFFFF").strokeOpacity(1);
+  text("Potential extra gross profit", side, hero + 19, { size: 9.5, color: "#FFFFFF" });
+  text(`${euro(result.profit * 12)} a year`, side, hero + 31, { size: 13, bold: true, color: "#FFFFFF" });
+  text("Estimated value of time saved", side, hero + 55, { size: 9.5, color: "#FFFFFF" });
+  text(`${euro(result.hours * hourValue * 12)} a year`, side, hero + 67, { size: 13, bold: true, color: "#FFFFFF" });
 
-  // Online Consignment
-  let y = 288;
-  const third = (WIDTH - GAP * 2) / 3;
-  heading("Online Consignment: more to sell", y);
-  text("Sell pairs from our network on your own store. You only pay for a pair once your customer buys it.", LEFT, y + 18, { size: 10, color: COLOR.grey, width: WIDTH });
-  y += 38;
-  card(LEFT, y, third, 88, "Extra revenue", euro(result.revenue), "a month");
-  card(LEFT + third + GAP, y, third, 88, "Extra profit", euro(result.profit), "a month");
-  card(LEFT + (third + GAP) * 2, y, third, 88, "Stock you don't have to buy", `${euro(stock.value)}+`, `one pair per available size of ${stock.models} best sellers`);
+  // Online Consignment. The last card is wider, for its longer label.
+  let y = 270;
+  const small = 148;
+  const wide = WIDTH - (small + GAP) * 2;
+  heading("Online Consignment: expand your sales potential", y);
+  text("Expand your catalogue with available consignment stock. You only pay for a pair once your customer buys it.", LEFT, y + 18, { size: 9.5, color: COLOR.grey, width: WIDTH });
+  y += 37;
+  card(LEFT, y, small, 82, "Potential extra revenue", euro(result.revenue), "a month");
+  card(LEFT + small + GAP, y, small, 82, "Potential extra gross profit", euro(result.profit), "a month");
+  card(LEFT + (small + GAP) * 2, y, wide, 82, "Illustrative stock investment avoided", `${euro(stock.value)}+`, `One pair per available size across ${stock.models} best-selling styles.`);
 
   // Auto-Sourcing
-  y += 108;
+  y += 100;
   const half = (WIDTH - GAP) / 2;
-  heading("Auto-Sourcing: less work", y);
-  text("Sold a pair you don't have? We search and buy it for you across Europe, Asia and the USA.", LEFT, y + 18, { size: 10, color: COLOR.grey, width: WIDTH });
-  y += 38;
-  card(LEFT, y, half, 78, "Pairs you now source yourself", number(input.orders * (input.sourced / 100)), "a month");
-  card(LEFT + half + GAP, y, half, 78, "Time you could get back", `${number(result.hours)} hours`, "a month");
+  heading("Auto-Sourcing: reclaim your time", y);
+  text("We handle sourcing and fulfilment across Europe, Asia and the USA, giving you more time to focus on growing your business.", LEFT, y + 18, { size: 9.5, color: COLOR.grey, width: WIDTH, lineGap: 1.5 });
+  y += 49;
+  card(LEFT, y, half, 70, "Pairs you currently source yourself", number(input.orders * (input.sourced / 100)), "a month");
+  card(LEFT + half + GAP, y, half, 70, "Potential sourcing time saved", `${number(result.hours)} hours`, "a month");
 
   // Their numbers and what happens next
-  y += 100;
-  heading("Your numbers", y);
+  y += 88;
+  heading("Your store today", y);
   [
     ["Monthly orders", number(input.orders)],
     ["Average order value", euro(input.value)],
@@ -100,9 +101,9 @@ export function growthReport({ input, result, growth, hourValue, stock, date = n
   const right = LEFT + half + GAP;
   text("Getting started", right, y, { size: 13, bold: true });
   [
-    ["Book a call", "We look at your store together."],
-    ["Install our Shopify app", "Takes about 5 minutes of your time."],
-    ["Start selling", "Usually live within 24 hours."]
+    ["Book a call", "Let's explore the opportunities for your store."],
+    ["Install our Shopify app", "Just 5 minutes of your time."],
+    ["Start selling with Lojiq", "We handle the setup. Usually live within 24 hours."]
   ].forEach(([title, note], i) => {
     const row = y + 24 + i * 36;
     doc.circle(right + 11, row + 12, 11).fill("#E6EBFF");
@@ -112,16 +113,19 @@ export function growthReport({ input, result, growth, hourValue, stock, date = n
   });
 
   // Call to action
-  y = 722;
-  doc.roundedRect(LEFT, y, WIDTH, 42, 9).fill(brand(LEFT, y, WIDTH));
-  text("Book a call at lojiq.io", LEFT, y + 15, { size: 13, bold: true, color: "#FFFFFF", width: WIDTH, align: "center" });
-  doc.link(LEFT, y, WIDTH, 42, "https://lojiq.io/#contact");
+  y = 686;
+  doc.roundedRect(LEFT, y, WIDTH, 38, 9).fill(brand(LEFT, y, WIDTH));
+  text("Book a call at lojiq.io", LEFT, y + 13, { size: 13, bold: true, color: "#FFFFFF", width: WIDTH, align: "center" });
+  doc.link(LEFT, y, WIDTH, 38, "https://lojiq.io/#contact");
 
-  text(
-    `These are estimates, not guaranteed results. They are based on your numbers, ${growth * 100}% more orders and €${hourValue} per hour of your time. The annual potential is rounded to the nearest €100.`,
-    LEFT, 777, { size: 8.5, color: COLOR.grey, width: WIDTH, lineGap: 1.5 }
-  );
-  text("Lojiq  |  lojiq.io  |  info@lojiq.io", LEFT, 811, { size: 8.5, color: COLOR.grey, width: WIDTH, align: "center" });
+  // How it was worked out
+  doc.y = 735;
+  for (const line of [
+    `These estimates are based on your input, an assumed ${growth * 100}% increase in monthly orders, the potential elimination of your current manual sourcing time and an estimated time value of €${hourValue} per hour.`,
+    `The upfront stock investment estimate is based on one pair per available size across ${stock.models} of our best-selling styles. This represents an illustrative inventory investment, not a direct financial saving.`,
+    "The annual business value combines potential additional gross profit and the estimated value of time saved, rounded to the nearest €100. These figures are illustrative estimates, not guaranteed results."
+  ]) text(line, LEFT, doc.y + 2.5, { size: 8, color: COLOR.grey, width: WIDTH, lineGap: 1 });
+  text("Lojiq  |  lojiq.io  |  info@lojiq.io", LEFT, 819, { size: 8, color: COLOR.grey, width: WIDTH, align: "center" });
 
   doc.end();
   return done;

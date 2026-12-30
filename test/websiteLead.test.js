@@ -132,6 +132,7 @@ test("a calculation goes to us and the result to the visitor", () => withServer(
   assert.match(sent[1].text, /€10,500 a year/);
   assert.match(sent[1].html, /€10,500 a year/);
   const [report] = sent[1].attachments;
+  assert.equal(report.filename, "Lojiq - Your Growth Report.pdf");
   assert.equal(report.type, "application/pdf");
   assert.equal(Buffer.from(report.content, "base64").subarray(0, 5).toString(), "%PDF-");
   assert.equal(sent[0].attachments, undefined);
@@ -155,6 +156,10 @@ test("the report is one page, also with the smallest and largest numbers", async
     const words = (await (await pdf.getPage(1)).getTextContent()).items.map((item) => item.str).join(" ");
     assert.ok(words.includes(`€${calculate(input).year.toLocaleString("en-US")} a year`), words.slice(0, 200));
     assert.match(words, /not guaranteed results/);
+    // The mail and the report show the same amounts, and the button in the report works
+    for (const amount of mail.text.match(/€[\d,]+|[\d,]+ hours/g)) assert.ok(words.includes(amount), amount);
+    const links = (await (await pdf.getPage(1)).getAnnotations()).map((item) => item.url);
+    assert.deepEqual(links, ["https://lojiq.io/#contact"]);
   }
 });
 

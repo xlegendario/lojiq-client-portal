@@ -164,49 +164,80 @@ const plainRows = (rows) => rows.map(([label, value]) => `${label}: ${value}`).j
 const tableRows = (rows) => `          <table role="presentation" width="100%" cellpadding="0" cellspacing="0">${rows.map(([label, value]) => `
             <tr>
               <td style="padding:12px 0;border-bottom:1px solid #E8EBF2;color:#667085;font-size:14px;">${label}</td>
-              <td align="right" style="padding:12px 0;border-bottom:1px solid #E8EBF2;color:#101828;font-size:15px;font-weight:600;">${value}</td>
+              <td align="right" style="white-space:nowrap;padding:12px 0 12px 12px;border-bottom:1px solid #E8EBF2;color:#101828;font-size:15px;font-weight:600;">${value}</td>
             </tr>`).join("")}
           </table>
 `;
 
-const WHY = "You get this email because this address was filled in on lojiq.io. Wasn't that you? Then you can ignore it.";
+const RESULT_WHY = "You're receiving this email because a growth estimate was requested using your email address on lojiq.io. If this wasn't you, you can safely ignore this email.";
 
 export async function resultMail(input) {
   const result = calculate(input);
   const report = await growthReport({ input, result, growth: GROWTH, hourValue: HOUR_VALUE, stock: STOCK });
+  const rows = [
+    ["Potential extra revenue", `${euro(result.revenue)} a month`],
+    ["Potential extra gross profit", `${euro(result.profit)} a month`],
+    ["Estimated sourcing time saved", `${number(result.hours)} hours a month`],
+    ["Illustrative stock investment avoided", `${euro(STOCK.value)}+`]
+  ];
 
   return {
-    subject: "Your Lojiq growth report",
+    subject: "Your personalised Lojiq growth estimate",
     text: [
-      "Your growth report is attached to this email.",
+      "Your store's potential with Lojiq",
       "",
-      `Your estimated annual potential with Lojiq: ${euro(result.year)} a year.`,
-      "This is an estimate based on your numbers, not a guaranteed result.",
+      "Based on the numbers you shared with us, here's an estimate of what Lojiq could mean for your business.",
       "",
-      "Want to know what this looks like for your store? Book a call: https://lojiq.io/#contact",
-      "Or just reply to this email.",
+      `Your estimated annual business value: ${euro(result.year)} a year`,
+      "Potential additional gross profit combined with the value of your time savings.",
       "",
-      "Team Lojiq",
+      plainRows(rows),
       "",
-      WHY
+      "Your personalised growth report",
+      "We've attached your full report, including a detailed breakdown of your results and how to get started with Lojiq.",
+      "",
+      "Let's explore what's possible for your store.",
+      "We'd love to walk you through our network and show you how Lojiq could work for your business.",
+      "Book a call: https://lojiq.io/#contact",
+      "No commitment. Just a conversation about your business.",
+      "",
+      "Prefer to ask a few questions first? Simply reply to this email.",
+      "",
+      "These figures are illustrative estimates, not guaranteed results. See your attached report for the full calculation assumptions.",
+      "",
+      RESULT_WHY
     ].join("\n"),
     html: mailShell({
-      title: "Your Lojiq growth report",
-      footer: WHY,
-      body: `          <h1 style="margin:0 0 10px;color:#101828;font-size:22px;line-height:1.3;">Your growth report is ready</h1>
-          <p style="margin:0 0 18px;color:#344054;font-size:16px;line-height:1.6;">We worked out what Lojiq could mean for your store. You'll find the full report in the PDF attached to this email.</p>
-          <div style="background:#EEF3FF;border-radius:12px;padding:20px;">
-            <p style="margin:0 0 4px;color:#475467;font-size:14px;">Your estimated annual potential</p>
-            <p style="margin:0 0 4px;color:#3B5BF0;font-size:30px;line-height:1.2;font-weight:700;">${euro(result.year)} a year</p>
-            <p style="margin:0;color:#475467;font-size:14px;">An estimate based on your numbers, not a guaranteed result</p>
+      title: "Your personalised Lojiq growth estimate",
+      footer: RESULT_WHY,
+      body: `          <h1 style="margin:0 0 8px;color:#101828;font-size:22px;line-height:1.3;">Your store's potential with Lojiq</h1>
+          <p style="margin:0 0 18px;color:#344054;font-size:15px;line-height:1.55;">Based on the numbers you shared with us, here's an estimate of what Lojiq could mean for your business.</p>
+          <div style="background:#4F65F6;background-image:linear-gradient(90deg,#3B82F0,#4F65F6);border-radius:12px;padding:18px 20px;">
+            <p style="margin:0 0 4px;color:#FFFFFF;font-size:14px;">Your estimated annual business value</p>
+            <p style="margin:0 0 6px;color:#FFFFFF;font-size:30px;line-height:1.2;font-weight:700;">${euro(result.year)} a year</p>
+            <p style="margin:0;color:#FFFFFF;font-size:13px;line-height:1.45;">Potential additional gross profit combined with the value of your time savings.</p>
           </div>
-          <table role="presentation" cellpadding="0" cellspacing="0" style="margin:24px 0 14px;"><tr>
-            <td style="background:#3B6FF5;border-radius:10px;"><a href="https://lojiq.io/#contact" style="display:inline-block;padding:13px 22px;color:#FFFFFF;font-size:15px;font-weight:700;text-decoration:none;">Book a call</a></td>
+          <div style="height:6px;line-height:6px;">&nbsp;</div>
+${tableRows(rows)}          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:20px 0 24px;background:#F4F6FB;border-radius:12px;"><tr>
+            <td width="40" style="padding:16px 0 16px 16px;vertical-align:top;">
+              <div style="width:38px;height:46px;background:#FFFFFF;border:1px solid #CBD3E6;border-top:5px solid #3B6FF5;border-radius:5px;color:#3B6FF5;font-size:12px;line-height:46px;font-weight:700;text-align:center;">PDF</div>
+            </td>
+            <td style="padding:16px;vertical-align:top;">
+              <p style="margin:0 0 4px;color:#101828;font-size:15px;font-weight:700;">Your personalised growth report</p>
+              <p style="margin:0;color:#475467;font-size:14px;line-height:1.5;">We've attached your full report, including a detailed breakdown of your results and how to get started with Lojiq.</p>
+            </td>
           </tr></table>
-          <p style="margin:0;color:#344054;font-size:15px;line-height:1.6;">Want to go through it together? Book a call or just reply to this email.</p>
+          <h2 style="margin:0 0 6px;color:#101828;font-size:18px;line-height:1.35;">Let's explore what's possible for your store.</h2>
+          <p style="margin:0 0 16px;color:#344054;font-size:15px;line-height:1.55;">We'd love to walk you through our network and show you how Lojiq could work for your business.</p>
+          <table role="presentation" cellpadding="0" cellspacing="0"><tr>
+            <td style="background:#3B6FF5;border-radius:10px;"><a href="https://lojiq.io/#contact" style="display:inline-block;padding:13px 26px;color:#FFFFFF;font-size:15px;font-weight:700;text-decoration:none;">Book a call</a></td>
+          </tr></table>
+          <p style="margin:8px 0 16px;color:#667085;font-size:13px;line-height:1.5;">No commitment. Just a conversation about your business.</p>
+          <p style="margin:0 0 18px;color:#344054;font-size:15px;line-height:1.55;">Prefer to ask a few questions first? Simply reply to this email.</p>
+          <p style="margin:0;color:#667085;font-size:12px;line-height:1.5;">These figures are illustrative estimates, not guaranteed results. See your attached report for the full calculation assumptions.</p>
 `
     }),
-    attachments: [{ content: report.toString("base64"), filename: "Lojiq-growth-report.pdf", type: "application/pdf", disposition: "attachment" }]
+    attachments: [{ content: report.toString("base64"), filename: "Lojiq - Your Growth Report.pdf", type: "application/pdf", disposition: "attachment" }]
   };
 }
 
