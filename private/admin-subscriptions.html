@@ -1,0 +1,756 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Subscriptions · Lojiq Admin</title>
+  <link rel="icon" href="/favicon.png">
+  <script>
+    try { if (localStorage.getItem("lojiq-admin-theme") === "light") document.documentElement.dataset.theme = "light"; } catch {}
+  </script>
+  <style>
+    /* Same palette and components as admin.html, so Forward Service reads as
+       part of the same portal. */
+    :root {
+      --bg: #08080A;
+      --panel: #121215;
+      --panel-2: #17171B;
+      --border: #26262B;
+      --text: #E9E9EE;
+      --muted: #8B8B95;
+      --nav-item: #A8A8AF;
+      --primary: #2F80ED;
+      --primary-soft: #66B3FF;
+      --primary-tint: rgba(102, 179, 255, 0.16);
+      --red: #F04438;
+      --warning: #F59E0B;
+      --strong: #FFFFFF;
+      --faint: #55555D;
+      --nav-title: #5F5F68;
+      --hover-border: #3A3A41;
+      --strip: #1B1C21;
+      --row-hover: rgba(102, 179, 255, 0.06);
+      --pill-bg: rgba(139, 139, 149, 0.16);
+      --pill-text: #CFCFD7;
+      --good-bg: rgba(22, 179, 100, 0.16);
+      --good-text: #4ADE9A;
+      --wait-bg: rgba(245, 158, 11, 0.16);
+      --wait-text: #FBBF4C;
+      --move-bg: rgba(47, 128, 237, 0.18);
+      --bad-bg: rgba(240, 68, 56, 0.16);
+      --bad-text: #FF7A70;
+      --toast-bg: #0F2A1E;
+      --toast-border: rgba(22, 179, 100, 0.5);
+      --toast-text: #D6F5E6;
+      --shadow: rgba(0, 0, 0, 0.5);
+      --backdrop: rgba(0, 0, 0, 0.6);
+      --logo-plate: transparent;
+      color-scheme: dark;
+    }
+
+    :root[data-theme="light"] {
+      --bg: #F3F5F8;
+      --panel: #FFFFFF;
+      --panel-2: #F0F2F6;
+      --border: #DCE0E7;
+      --text: #1A1D23;
+      --muted: #616875;
+      --nav-item: #3E4450;
+      --primary-soft: #1B64C8;
+      --primary-tint: rgba(47, 128, 237, 0.12);
+      --red: #D63B30;
+      --warning: #B86E00;
+      --strong: #0C0E13;
+      --faint: #A2A8B2;
+      --nav-title: #8A909B;
+      --hover-border: #C3C9D3;
+      --strip: #F1F3F7;
+      --row-hover: rgba(47, 128, 237, 0.05);
+      --pill-bg: rgba(97, 104, 117, 0.12);
+      --pill-text: #3E4450;
+      --good-bg: rgba(18, 151, 90, 0.12);
+      --good-text: #0C7446;
+      --wait-bg: rgba(214, 139, 0, 0.14);
+      --wait-text: #8F5500;
+      --move-bg: rgba(47, 128, 237, 0.12);
+      --bad-bg: rgba(214, 59, 48, 0.1);
+      --bad-text: #B42E24;
+      --toast-bg: #E6F5EC;
+      --toast-border: rgba(18, 151, 90, 0.45);
+      --toast-text: #0E4F31;
+      --shadow: rgba(20, 28, 40, 0.14);
+      --backdrop: rgba(20, 28, 40, 0.35);
+      --logo-plate: #121215;
+      color-scheme: light;
+    }
+
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: Arial, Helvetica, sans-serif; font-size: 13px; background: var(--bg); color: var(--text); min-height: 100vh; }
+    button, input, select, textarea { font: inherit; color: inherit; }
+    a { color: var(--primary-soft); }
+    [hidden] { display: none !important; }
+    :focus-visible { outline: 2px solid var(--primary-soft); outline-offset: 2px; }
+
+    .input, .select { height: 36px; padding: 0 11px; border-radius: 8px; border: 1px solid var(--border); background: var(--panel-2); min-width: 0; }
+    textarea.input { height: auto; min-height: 70px; padding: 9px 11px; resize: vertical; }
+    .input:focus, .select:focus { border-color: var(--primary); outline: none; }
+    .btn { height: 36px; padding: 0 14px; border-radius: 8px; border: 1px solid var(--border); background: var(--panel-2); cursor: pointer; font-weight: 700; white-space: nowrap; }
+    .btn:hover { border-color: var(--hover-border); }
+    .btn.primary { background: var(--primary); border-color: var(--primary); color: #fff; }
+    .btn:disabled { opacity: 0.55; cursor: default; }
+    .btn.ghost { background: none; border-color: transparent; color: var(--muted); }
+
+    .app { display: grid; grid-template-columns: 200px minmax(0, 1fr); min-height: 100vh; }
+    .sidebar { border-right: 1px solid var(--border); padding: 16px 10px; display: flex; flex-direction: column; gap: 2px; position: sticky; top: 0; height: 100vh; overflow-y: auto; }
+    .logo { display: flex; align-items: baseline; gap: 8px; margin: 0 6px 14px; }
+    .logo img { width: 104px; height: auto; display: block; background: var(--logo-plate); border-radius: 6px; }
+    .logo span { font-size: 10px; font-weight: 800; letter-spacing: 0.12em; text-transform: uppercase; color: var(--primary-soft); }
+    .nav-section { display: flex; align-items: center; justify-content: space-between; width: 100%; margin: 10px 0 2px; padding: 6px 8px; border: 0; border-radius: 7px; background: none; cursor: pointer; font-size: 10px; font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase; color: var(--nav-title); text-align: left; }
+    .nav-section::after { content: "▸"; font-size: 11px; letter-spacing: 0; transition: transform 0.15s ease; }
+    .nav-section[aria-expanded="true"]::after { transform: rotate(90deg); }
+    .nav-section:hover { color: var(--text); background: var(--primary-tint); }
+    .nav-section.current { color: var(--primary-soft); }
+    .nav-group { display: flex; flex-direction: column; gap: 2px; }
+    @media (prefers-reduced-motion: reduce) { .nav-section::after { transition: none; } }
+    .nav-item { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-height: 30px; padding: 0 8px; border-radius: 7px; color: var(--nav-item); text-decoration: none; font-size: 12px; border: 0; background: none; cursor: pointer; text-align: left; width: 100%; }
+    .nav-item:hover, .nav-item.active { background: var(--primary-tint); color: var(--strong); }
+    .nav-item.active { font-weight: 700; }
+    .nav-item small { color: var(--muted); font-variant-numeric: tabular-nums; }
+
+    .content { padding: 20px; display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+    .heading { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+    .heading h1 { margin: 0; font-size: 20px; }
+    .crumb { color: var(--muted); }
+    .filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .count { color: var(--muted); margin-left: auto; font-variant-numeric: tabular-nums; }
+
+    .totals { display: flex; flex-wrap: wrap; gap: 8px; }
+    .total { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 10px 14px; min-width: 130px; }
+    .total span { display: block; font-size: 10.5px; font-weight: 800; letter-spacing: 0.05em; text-transform: uppercase; color: var(--muted); }
+    .total strong { font-size: 16px; color: var(--strong); font-variant-numeric: tabular-nums; }
+
+    .table-wrap { border: 1px solid var(--border); border-radius: 10px; overflow: auto; background: var(--panel); max-height: calc(100vh - 260px); }
+    table { border-collapse: collapse; width: max-content; min-width: 100%; }
+    th { position: sticky; top: 0; z-index: 4; background: var(--panel-2); text-align: left; font-size: 10.5px; font-weight: 800; letter-spacing: 0.05em; text-transform: uppercase; color: var(--muted); padding: 9px 12px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+    td { padding: 8px 12px; border-bottom: 1px solid var(--border); white-space: nowrap; vertical-align: middle; }
+    tbody tr:hover td { background: var(--row-hover); }
+    td.money, th.money { text-align: right; font-variant-numeric: tabular-nums; }
+    td.check, th.check { width: 34px; text-align: center; }
+    td.check input, th.check input { accent-color: var(--primary); width: 15px; height: 15px; cursor: pointer; }
+    .id { font-weight: 700; color: var(--strong); }
+    .dash { color: var(--faint); }
+    .sub { color: var(--muted); font-size: 12px; }
+    tbody tr[data-id] { cursor: pointer; }
+    tbody tr.selected td { background: rgba(102, 179, 255, 0.12); }
+
+    /* Side panel, as on the Store Orders and Member WTBs tabs. */
+    .panel { position: fixed; top: 0; right: 0; width: min(480px, 100%); height: 100vh; background: var(--panel); border-left: 1px solid var(--border); box-shadow: -20px 0 50px var(--shadow); z-index: 40; display: flex; flex-direction: column; }
+    .panel-head { display: flex; align-items: center; gap: 10px; padding: 14px 16px; border-bottom: 1px solid var(--border); }
+    .panel-head h2 { margin: 0; font-size: 16px; flex: 1 1 auto; }
+    .panel-actions { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 16px; border-bottom: 1px solid var(--border); }
+    .panel-body { overflow-y: auto; padding: 14px 16px 30px; display: flex; flex-direction: column; gap: 18px; }
+    .group h3 { margin: 0 0 8px; font-size: 10.5px; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+    .group dl { margin: 0; display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 7px 12px; }
+    .group dt { color: var(--muted); }
+    .group dd { margin: 0; min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+    .pair-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+    .pair-list li { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; gap: 10px; align-items: center; }
+    .pair-list img, .pair-list .no-img { width: 44px; height: 44px; object-fit: contain; background: #fff; border-radius: 6px; }
+    .pair-list .no-img { background: var(--panel-2); border: 1px dashed var(--border); }
+    .pair-list strong { color: var(--strong); }
+    .link-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+    .timeline { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+    .timeline li { display: flex; flex-direction: column; gap: 2px; padding-left: 10px; border-left: 2px solid var(--border); }
+    .timeline small { color: var(--muted); }
+    .pill { display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border-radius: 999px; font-size: 11px; font-weight: 700; background: var(--pill-bg); color: var(--pill-text); }
+    .pill.good { background: var(--good-bg); color: var(--good-text); }
+    .pill.wait { background: var(--wait-bg); color: var(--wait-text); }
+    .pill.move { background: var(--move-bg); color: var(--primary-soft); }
+    .pill.bad { background: var(--bad-bg); color: var(--bad-text); }
+    .row-actions { display: inline-flex; gap: 6px; }
+    .act { height: 28px; padding: 0 10px; border-radius: 7px; border: 1px solid var(--border); background: var(--panel-2); font-size: 12px; font-weight: 700; cursor: pointer; }
+    .act:hover { border-color: var(--primary); color: var(--strong); }
+    .empty { padding: 40px 20px; text-align: center; color: var(--muted); }
+
+    tr.group-row td { background: var(--strip); padding: 10px 12px; }
+    tbody tr.group-row:hover td { background: var(--strip); }
+    .group-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+    .group-head strong { color: var(--strong); font-variant-numeric: tabular-nums; }
+    .group-head .old { color: var(--warning); font-weight: 700; }
+    .actionbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    .actionbar[hidden] { display: none !important; }
+
+    dialog { width: min(520px, calc(100vw - 32px)); background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: 14px; padding: 0; box-shadow: 0 30px 80px var(--shadow); }
+    dialog::backdrop { background: var(--backdrop); }
+    .dialog-body { padding: 20px; display: flex; flex-direction: column; gap: 14px; }
+    .dialog-body h2 { margin: 0; font-size: 17px; }
+    .field { display: flex; flex-direction: column; gap: 6px; }
+    .field label { font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+    .field .hint { color: var(--muted); font-size: 12px; }
+    .label-list { display: flex; flex-direction: column; gap: 6px; }
+    .label-item { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel-2); }
+    .label-add { display: grid; grid-template-columns: 1fr 1fr auto; gap: 8px; align-items: center; }
+    .label-add input[type=file] { color: var(--muted); min-width: 0; }
+    .dialog-foot { display: flex; justify-content: flex-end; gap: 8px; }
+
+    .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 60; max-width: min(560px, calc(100vw - 32px)); background: var(--toast-bg); border: 1px solid var(--toast-border); color: var(--toast-text); padding: 12px 16px; border-radius: 10px; box-shadow: 0 16px 40px var(--shadow); }
+
+    @media (max-width: 860px) {
+      .app { grid-template-columns: 1fr; }
+      .sidebar { position: static; height: auto; flex-direction: row; flex-wrap: wrap; }
+      .label-add { grid-template-columns: 1fr; }
+    }
+
+    /* Same foot as the main admin page: who is signed in, the theme switch
+       and Log out. Without it those two disappear the moment you open a tab
+       that has its own page. */
+    .sidebar-foot { margin-top: auto; padding: 12px 8px 0; border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 6px; color: var(--muted); }
+    .sidebar-foot strong { color: var(--text); }
+    .theme-switch { justify-content: flex-start; padding: 0; height: auto; }
+    .section-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 6px; }
+    .section-head h2 { margin: 0; font-size: 15px; color: var(--strong); }
+    .section-head .grow { flex: 1 1 auto; }
+    .table-wrap { max-height: none; }
+    .field-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .field .input, .field .select { width: 100%; }
+    .field-error { margin: 0; color: var(--bad-text); min-height: 1em; }
+    .mail-error { white-space: normal; max-width: 260px; color: var(--bad-text); font-size: 12px; }
+    .act.go { background: var(--primary); border-color: var(--primary); color: #fff; }
+    .act.go:hover { color: #fff; }
+    .act:disabled { opacity: 0.5; cursor: default; }
+    .act[href] { display: inline-flex; align-items: center; text-decoration: none; color: inherit; }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <nav class="sidebar" aria-label="Admin navigation">
+      <div class="logo"><img src="/logo.png" alt="Lojiq"><span>Admin</span></div>
+      <button class="nav-section" type="button" data-nav-section="store" aria-controls="navStore" aria-expanded="false">Store Orders</button>
+      <div class="nav-group" id="navStore" hidden></div>
+
+      <button class="nav-section" type="button" data-nav-section="mwtb" aria-controls="navMwtb" aria-expanded="false">Member WTBs</button>
+      <div class="nav-group" id="navMwtb" hidden></div>
+
+      <button class="nav-section" type="button" data-nav-section="money" aria-controls="navMoney" aria-expanded="false">Finance</button>
+      <div class="nav-group" id="navMoney" hidden></div>
+
+      <button class="nav-section" type="button" data-nav-section="earnings" aria-controls="navEarnings" aria-expanded="false">Earnings</button>
+      <div class="nav-group" id="navEarnings" hidden>
+        <a class="nav-item" href="/admin/earnings">General</a>
+        <a class="nav-item" href="/admin/earnings?channel=Store+orders">Store Orders</a>
+        <a class="nav-item" href="/admin/earnings?channel=Member+WTBs">Member WTBs</a>
+        <a class="nav-item" href="/admin/earnings?channel=External+sales">External Sales</a>
+        <a class="nav-item" href="/admin/earnings?channel=Forwarding">Forwarding</a>
+        <a class="nav-item" href="/admin/earnings?channel=Subscriptions">Subscriptions</a>
+      </div>
+
+      <button class="nav-section" type="button" data-nav-section="forwarding" aria-controls="navForwarding" aria-expanded="false">Forward Service</button>
+      <div class="nav-group" id="navForwarding" hidden>
+        <a class="nav-item" href="/admin/forwarding?tab=awaiting_label">Awaiting label <small data-nav-count="forwarding/awaiting_label"></small></a>
+        <a class="nav-item" href="/admin/forwarding?tab=ready_to_ship">Ready to Ship <small data-nav-count="forwarding/ready_to_ship"></small></a>
+        <a class="nav-item" href="/admin/forwarding?tab=shipped">Shipped <small data-nav-count="forwarding/shipped"></small></a>
+        <a class="nav-item" href="/admin/forwarding?tab=all">All forwards</a>
+        <a class="nav-item" href="/admin/forwarding?view=labels">Partner Labels</a>
+        <a class="nav-item" href="/admin/forwarding?view=invoices">Partner Invoices</a>
+        <a class="nav-item" href="/admin/forwarding?view=documents">Partner Documents</a>
+      </div>
+
+      <button class="nav-section" type="button" data-nav-section="external" aria-controls="navExternal" aria-expanded="false">External Sales</button>
+      <div class="nav-group" id="navExternal" hidden>
+        <a class="nav-item" href="/admin/external-sales?tab=draft">Draft <small class="nav-count" data-nav-count="external/draft"></small></a>
+        <a class="nav-item" href="/admin/external-sales?tab=pending">Pending <small class="nav-count" data-nav-count="external/pending"></small></a>
+        <a class="nav-item" href="/admin/external-sales?tab=ready">Ready to Ship <small class="nav-count" data-nav-count="external/ready"></small></a>
+        <a class="nav-item" href="/admin/external-sales?tab=shipped">Shipped</a>
+        <a class="nav-item" href="/admin/external-sales?tab=all">All</a>
+        <a class="nav-item" href="/admin/external-sales?tab=checks">Checks <small class="nav-count" data-nav-count="external/checks"></small></a>
+        <a class="nav-item" href="/admin/wtb-match">WTB Match</a>
+      </div>
+
+      <button class="nav-section" type="button" data-nav-section="marketplaces" aria-controls="navMarketplaces" aria-expanded="false">Marketplaces</button>
+      <div class="nav-group" id="navMarketplaces" hidden>
+        <a class="nav-item" href="/admin/bol-pages">bol pages <small data-nav-count="marketplaces/bol_pages"></small></a>
+      </div>
+
+      <button class="nav-section" type="button" data-nav-section="warehouse" aria-controls="navWarehouse" aria-expanded="false">Warehouse</button>
+      <div class="nav-group" id="navWarehouse" hidden>
+        <a class="nav-item" href="/admin/inbound-scans">Inbound Scans</a>
+        <a class="nav-item" href="/admin/returns">Returns</a>
+        <a class="nav-item" href="/admin/returns?view=troubled">Troubled Stock</a>
+        <a class="nav-item" href="/admin/inventory">Inventory <small data-nav-count="warehouse/inventory_checks"></small></a>
+        <a class="nav-item" href="/admin/partner-stock">Partner Stock <small data-nav-count="warehouse/partner_stock"></small></a>
+        <a class="nav-item" href="/admin/consignment-stock">Consignment Stock</a>
+      </div>
+
+      <div class="sidebar-foot">
+        <span>Signed in as <strong id="userName">…</strong></span>
+        <button class="btn ghost theme-switch" id="themeSwitch" type="button" aria-pressed="false">Light mode</button>
+        <button class="btn ghost" id="logoutButton" type="button">Log out</button>
+      </div>
+    </nav>
+
+    <main class="content">
+      <div class="heading">
+        <span class="crumb">Finance</span>
+        <h1>Subscriptions</h1>
+      </div>
+
+      <p class="sub" style="margin:0;max-width:820px">
+        Services a store pays for every month. On the invoice day the invoice is made in Rompslomp and mailed to the store's
+        Invoice Email. The first month waits here for your approval; after that it goes by itself. Sent invoices are in Open Payments and Earnings.
+      </p>
+
+      <div class="totals" id="totals"></div>
+
+      <div class="section-head">
+        <h2>Subscriptions</h2>
+        <span class="grow"></span>
+        <button class="btn primary" id="addBtn" type="button">Add subscription</button>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Store</th><th>Service</th><th class="money">Per month excl. VAT</th><th>Invoice day</th><th>Since</th><th>Next invoice</th><th>Sending</th><th>Status</th><th></th></tr></thead>
+          <tbody id="subRows"><tr><td class="empty" colspan="9">Loading…</td></tr></tbody>
+        </table>
+      </div>
+
+      <div class="section-head">
+        <h2>Invoices</h2>
+        <span class="grow"></span>
+        <button class="btn" id="oneOffBtn" type="button">One-off invoice</button>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Invoice</th><th>Store</th><th>Service</th><th>Date</th><th class="money">Excl. VAT</th><th class="money">Total</th><th>Status</th><th>Mail</th><th></th></tr></thead>
+          <tbody id="invRows"><tr><td class="empty" colspan="9">Loading…</td></tr></tbody>
+        </table>
+      </div>
+    </main>
+  </div>
+
+  <dialog id="formDialog" aria-labelledby="formTitle">
+    <form class="dialog-body" id="form">
+      <h2 id="formTitle"></h2>
+      <div class="field" id="storeField">
+        <label for="fStore">Store</label>
+        <select class="select" id="fStore"></select>
+        <span class="hint" id="storeHint"></span>
+      </div>
+      <div class="field">
+        <label for="fService">Service</label>
+        <input class="input" id="fService" list="serviceList" maxlength="120" required autocomplete="off">
+        <datalist id="serviceList"></datalist>
+      </div>
+      <div class="field">
+        <label for="fPrice" id="priceLabel"></label>
+        <input class="input" id="fPrice" type="number" min="0.01" step="0.01" required>
+        <span class="hint" id="priceHint"></span>
+      </div>
+      <div class="field-row" id="subFields">
+        <div class="field">
+          <label for="fDay">Invoice day</label>
+          <select class="select" id="fDay"></select>
+          <span class="hint">The invoice covers that same calendar month.</span>
+        </div>
+        <div class="field">
+          <label for="fStart">Start date</label>
+          <input class="input" id="fStart" type="date">
+        </div>
+      </div>
+      <div class="field-row" id="oneFields">
+        <div class="field">
+          <label for="fPeriod">Period on the invoice</label>
+          <input class="input" id="fPeriod" maxlength="120" placeholder="May – November 2026">
+        </div>
+        <div class="field">
+          <label for="fDate">Invoice date</label>
+          <input class="input" id="fDate" type="date">
+        </div>
+      </div>
+      <p class="field-error" id="formError" role="alert"></p>
+      <div class="dialog-foot">
+        <button class="btn ghost" type="button" id="formCancel">Cancel</button>
+        <button class="btn primary" type="submit" id="formSave">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="confirmDialog" aria-labelledby="confirmTitle">
+    <div class="dialog-body">
+      <h2 id="confirmTitle"></h2>
+      <p id="confirmText" style="margin:0;line-height:1.5"></p>
+      <p class="field-error" id="confirmError" role="alert"></p>
+      <div class="dialog-foot">
+        <button class="btn ghost" type="button" id="confirmNo">Cancel</button>
+        <button class="btn primary" type="button" id="confirmYes"></button>
+      </div>
+    </div>
+  </dialog>
+
+  <div class="toast" id="toast" hidden role="status"></div>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+
+    const esc = (value) => String(value ?? "")
+      .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+
+    const dateFmt = new Intl.DateTimeFormat("nl-NL", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
+
+    const state = { data: null, form: null, confirm: null };
+
+    async function api(url, options = {}) {
+      const response = await fetch(url, { credentials: "same-origin", ...options });
+
+      if (response.status === 401) {
+        location.href = "/admin";
+        throw new Error("Not signed in");
+      }
+
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || `The server answered ${response.status}.`);
+      return data;
+    }
+
+    let toastTimer = null;
+
+    function toast(message) {
+      $("toast").textContent = message;
+      $("toast").hidden = false;
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => { $("toast").hidden = true; }, 4000);
+    }
+
+    /* ---------------- sidebar ---------------- */
+
+    // Same folding and remembered sections as the other admin pages.
+    const NAV_GROUPS = { store: "navStore", mwtb: "navMwtb", money: "navMoney", forwarding: "navForwarding", external: "navExternal", earnings: "navEarnings", marketplaces: "navMarketplaces", warehouse: "navWarehouse" };
+    const NAV_OPEN_KEY = "lojiq-admin-nav-open";
+    const openNavSections = new Set();
+
+    try {
+      const saved = JSON.parse(localStorage.getItem(NAV_OPEN_KEY) || "null");
+      if (Array.isArray(saved)) saved.forEach((section) => openNavSections.add(section));
+    } catch {}
+
+    openNavSections.add("money");
+
+    function saveNavSections() {
+      try { localStorage.setItem(NAV_OPEN_KEY, JSON.stringify([...openNavSections])); } catch {}
+    }
+
+    saveNavSections();
+
+    function drawNavSections() {
+      for (const [section, groupId] of Object.entries(NAV_GROUPS)) {
+        const expanded = openNavSections.has(section);
+        const header = document.querySelector(`[data-nav-section="${section}"]`);
+        $(groupId).hidden = !expanded;
+        header.setAttribute("aria-expanded", String(expanded));
+        header.classList.toggle("current", section === "money");
+      }
+    }
+
+    let navCounts = {};
+    let navViews = [];
+
+    const navCount = (key) => {
+      const n = navCounts[key];
+      return `<small>${typeof n === "number" && n > 0 ? n : ""}</small>`;
+    };
+
+    function drawOtherSections(views) {
+      navViews = views || [];
+      const link = (view) => `<a class="nav-item" href="/admin#/${esc(view.section)}/${esc(view.key)}">${esc(view.label)} ${navCount(`${view.section}/${view.key}`)}</a>`;
+
+      $("navStore").innerHTML = navViews.filter((view) => view.section === "store").map(link).join("");
+      $("navMwtb").innerHTML = navViews.filter((view) => view.section === "mwtb").map(link).join("");
+      const finance = [{ key: "payments", section: "money", label: "Open Payments" }, { key: "payouts", section: "money", label: "Seller Payouts" }];
+      $("navMoney").innerHTML = finance.map(link).join("") +
+        `<a class="nav-item" href="/admin/forwarding?view=payments">Forwarding Payments ${navCount("money/forwarding_payments")}</a><a class="nav-item" href="/admin/forwarding?view=partner-payouts">Partner Payouts</a>` +
+        `<a class="nav-item" href="/admin/mollie-payouts">Mollie Payouts</a><a class="nav-item" href="/admin/collective-invoices">Collective Invoices</a><a class="nav-item active" href="/admin/subscriptions">Subscriptions</a><a class="nav-item" href="/admin/self-billing">Self-billing</a><a class="nav-item" href="/admin/marketplace-payouts">Marketplace Payouts</a><a class="nav-item" href="/admin/rompslomp-linking">Rompslomp Linking</a>`;
+
+      document.querySelectorAll("[data-nav-count]").forEach((el) => {
+        const n = navCounts[el.dataset.navCount];
+        el.textContent = typeof n === "number" && n > 0 ? String(n) : "";
+      });
+    }
+
+    async function loadNavCounts() {
+      try {
+        const data = await api("/api/admin/counts");
+        navCounts = data.tabs || {};
+        drawOtherSections(navViews);
+      } catch {}
+    }
+
+    document.querySelector(".sidebar").addEventListener("click", (event) => {
+      const header = event.target.closest("[data-nav-section]");
+      if (!header) return;
+
+      const section = header.dataset.navSection;
+      if (openNavSections.has(section)) openNavSections.delete(section);
+      else openNavSections.add(section);
+      saveNavSections();
+      drawNavSections();
+    });
+
+    /* ---------------- the two lists ---------------- */
+
+    const euro = (value) => `€ ${Number(value || 0).toLocaleString("nl-NL", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    const day = (value) => (value ? value.slice(0, 10).split("-").reverse().join("-") : "");
+    const dayName = (n) => (n === 31 ? "Last day" : String(n));
+    const STATUS = { Active: "good", Paused: "wait", Stopped: "", Draft: "wait", Open: "move", Paid: "good", Cancelled: "" };
+    const pill = (label, cls) => `<span class="pill ${cls || ""}">${esc(label)}</span>`;
+
+    function render() {
+      const { subscriptions, invoices, totals } = state.data;
+
+      $("totals").innerHTML = [
+        ["Per month excl. VAT", euro(totals.monthly)],
+        ["Active", totals.active],
+        ["Waiting for approval", totals.drafts],
+        ["Open incl. VAT", euro(totals.open)]
+      ].map(([label, value]) => `<div class="total"><span>${label}</span><strong>${value}</strong></div>`).join("");
+
+      $("subRows").innerHTML = subscriptions.map((s) => `<tr>
+        <td class="id">${esc(s.store)}</td>
+        <td>${esc(s.service)}</td>
+        <td class="money">${euro(s.price)}</td>
+        <td>${esc(dayName(s.invoice_day))}</td>
+        <td>${esc(day(s.start))}</td>
+        <td>${s.next ? esc(day(s.next)) : '<span class="dash">—</span>'}</td>
+        <td>${s.auto ? "Automatic" : "After approval"}</td>
+        <td>${pill(s.status, STATUS[s.status])}</td>
+        <td><span class="row-actions">
+          <button class="act" type="button" data-edit="${esc(s.id)}">Edit</button>
+          ${s.status === "Active" ? `<button class="act" type="button" data-status="Paused" data-id="${esc(s.id)}">Pause</button>` : `<button class="act" type="button" data-status="Active" data-id="${esc(s.id)}">Resume</button>`}
+          ${s.status === "Stopped" ? "" : `<button class="act" type="button" data-status="Stopped" data-id="${esc(s.id)}">Stop</button>`}
+        </span></td>
+      </tr>`).join("") || `<tr><td class="empty" colspan="9">No subscriptions yet.</td></tr>`;
+
+      $("invRows").innerHTML = invoices.map((i) => {
+        const mail = i.status === "Draft" || i.status === "Cancelled" ? '<span class="dash">—</span>'
+          : i.mail === "Sent" ? `${pill("Sent", "good")}<div class="sub">${esc(i.mailed_to)}</div>`
+          : i.mail === "Failed" ? `${pill("Failed", "bad")}<div class="mail-error">${esc(i.mail_error)}</div>`
+          : pill(i.mail || "Not mailed", "wait");
+        const actions = i.status === "Draft"
+          ? `<button class="act go" type="button" data-do="approve" data-id="${esc(i.id)}">Approve &amp; send</button><button class="act" type="button" data-do="skip" data-id="${esc(i.id)}">Skip</button>`
+          : i.status === "Cancelled" ? "" : `<button class="act" type="button" data-do="mail" data-id="${esc(i.id)}">${i.mail === "Sent" ? "Send again" : "Send"}</button>`;
+        return `<tr>
+          <td class="id">${esc(i.number) || '<span class="dash">Draft</span>'}</td>
+          <td>${esc(i.store)}</td>
+          <td>${esc(i.service)}<div class="sub">${esc(i.period)}</div></td>
+          <td>${esc(day(i.date))}</td>
+          <td class="money">${euro(i.amount_excl)}</td>
+          <td class="money">${euro(i.amount)}</td>
+          <td>${pill(i.status === "Cancelled" ? "Skipped" : i.status, STATUS[i.status])}</td>
+          <td>${mail}</td>
+          <td><span class="row-actions">${actions}${i.rompslomp_id && i.status !== "Cancelled" ? `<a class="act" href="/api/admin/subscription-invoices/${encodeURIComponent(i.id)}/pdf" target="_blank" rel="noopener">PDF</a>` : ""}</span></td>
+        </tr>`;
+      }).join("") || `<tr><td class="empty" colspan="9">No invoices yet.</td></tr>`;
+    }
+
+    async function load() {
+      try {
+        state.data = await api("/api/admin/subscriptions");
+        render();
+      } catch (err) {
+        $("subRows").innerHTML = `<tr><td class="empty" colspan="9">${esc(err.message)}</td></tr>`;
+        $("invRows").innerHTML = "";
+      }
+    }
+
+    const post = (url, body = {}) => api(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+
+    /* ---------------- add, edit, one-off ---------------- */
+
+    $("fDay").innerHTML = Array.from({ length: 28 }, (_, i) => `<option value="${i + 1}">${i + 1}</option>`).join("") + '<option value="31">Last day of the month</option>';
+
+    function hints() {
+      const store = state.data.stores.find((s) => s.id === $("fStore").value);
+      const sub = state.form.sub;
+      const email = sub ? sub.email : store?.email;
+      const vat = store ? store.vat : true;
+      const price = Number($("fPrice").value);
+      $("storeHint").textContent = store ? (email ? `Mailed to ${email}` : "No Invoice Email in Merchants yet: the invoice cannot be mailed.") : "";
+      $("priceHint").textContent = store && price > 0 ? (vat ? `${euro(price * 1.21)} incl. 21% VAT` : "0% VAT, reverse charged") : "";
+    }
+
+    function openForm(kind, sub = null) {
+      if (!state.data) return;
+      state.form = { kind, sub };
+      const oneOff = kind === "one-off";
+      $("formTitle").textContent = sub ? `${sub.store}: edit subscription` : oneOff ? "One-off invoice" : "Add subscription";
+      $("storeField").hidden = Boolean(sub);
+      $("fStore").innerHTML = '<option value="">Pick a store…</option>' + state.data.stores.map((s) => `<option value="${esc(s.id)}">${esc(s.name)}</option>`).join("");
+      $("fStore").value = sub ? sub.store_id : "";
+      $("serviceList").innerHTML = state.data.services.map((s) => `<option value="${esc(s.name)}">`).join("");
+      $("fService").value = sub ? sub.service : "";
+      $("fPrice").value = sub ? sub.price.toFixed(2) : "";
+      $("priceLabel").textContent = oneOff ? "Amount excl. VAT" : "Price per month excl. VAT";
+      $("subFields").hidden = oneOff;
+      $("oneFields").hidden = !oneOff;
+      $("fDay").value = String(sub ? sub.invoice_day : 1);
+      if (!$("fDay").value) $("fDay").value = "31";
+      $("fStart").value = sub ? sub.start : state.data.today;
+      $("fPeriod").value = "";
+      $("fDate").value = state.data.today;
+      $("fDate").max = state.data.today;
+      $("formSave").textContent = oneOff ? "Make draft" : "Save";
+      $("formError").textContent = "";
+      hints();
+      $("formDialog").showModal();
+    }
+
+    $("addBtn").addEventListener("click", () => openForm("subscription"));
+    $("oneOffBtn").addEventListener("click", () => openForm("one-off"));
+    $("formCancel").addEventListener("click", () => $("formDialog").close());
+    $("fStore").addEventListener("change", hints);
+    $("fPrice").addEventListener("input", hints);
+    $("fService").addEventListener("change", () => {
+      const known = state.data.services.find((s) => s.name === $("fService").value);
+      if (known && state.form.kind === "subscription" && !state.form.sub) $("fPrice").value = known.price.toFixed(2);
+      hints();
+    });
+
+    $("form").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const { kind, sub } = state.form;
+      const body = { service: $("fService").value, price: $("fPrice").value };
+      if (!sub) body.store = $("fStore").value;
+      if (kind === "one-off") Object.assign(body, { period: $("fPeriod").value, date: $("fDate").value });
+      else Object.assign(body, { invoice_day: $("fDay").value, start: $("fStart").value });
+
+      $("formSave").disabled = true;
+      $("formError").textContent = "";
+      try {
+        await post(kind === "one-off" ? "/api/admin/subscriptions/one-off" : sub ? `/api/admin/subscriptions/${sub.id}` : "/api/admin/subscriptions", body);
+        $("formDialog").close();
+        toast(kind === "one-off" ? "Draft made. Approve it below to send it." : "Saved.");
+        load();
+      } catch (err) {
+        $("formError").textContent = err.message;
+      } finally {
+        $("formSave").disabled = false;
+      }
+    });
+
+    /* ---------------- buttons in the lists ---------------- */
+
+    function confirmFirst({ title, text, yes, work }) {
+      state.confirm = work;
+      $("confirmTitle").textContent = title;
+      $("confirmText").textContent = text;
+      $("confirmYes").textContent = yes;
+      $("confirmError").textContent = "";
+      $("confirmDialog").showModal();
+    }
+
+    $("confirmNo").addEventListener("click", () => $("confirmDialog").close());
+    $("confirmYes").addEventListener("click", async () => {
+      $("confirmYes").disabled = true;
+      $("confirmError").textContent = "";
+      try {
+        const message = await state.confirm();
+        $("confirmDialog").close();
+        toast(message);
+      } catch (err) {
+        $("confirmError").textContent = err.message;
+      } finally {
+        $("confirmYes").disabled = false;
+        load();
+      }
+    });
+
+    $("subRows").addEventListener("click", (event) => {
+      const edit = event.target.closest("[data-edit]");
+      if (edit) return openForm("subscription", state.data.subscriptions.find((s) => s.id === edit.dataset.edit));
+
+      const button = event.target.closest("[data-status]");
+      if (!button) return;
+      const sub = state.data.subscriptions.find((s) => s.id === button.dataset.id);
+      const status = button.dataset.status;
+      const word = { Paused: "Pause", Active: "Resume", Stopped: "Stop" }[status];
+      confirmFirst({
+        title: `${word} ${sub.store}?`,
+        text: status === "Active" ? `${sub.service} is invoiced again from today. Invoice days that passed meanwhile are not billed.` : `No new invoices for ${sub.service}. Invoices already sent stay open.`,
+        yes: word,
+        work: async () => { await post(`/api/admin/subscriptions/${sub.id}`, { status }); return `${sub.store}: ${status.toLowerCase()}.`; }
+      });
+    });
+
+    $("invRows").addEventListener("click", (event) => {
+      const button = event.target.closest("[data-do]");
+      if (!button) return;
+      const inv = state.data.invoices.find((i) => i.id === button.dataset.id);
+      const what = `${inv.service}, ${inv.period}: ${euro(inv.amount)}`;
+      const to = inv.email ? `mailed to ${inv.email}` : "not mailed, because this store has no Invoice Email in Merchants";
+      const url = `/api/admin/subscription-invoices/${inv.id}/${button.dataset.do}`;
+
+      if (button.dataset.do === "approve") confirmFirst({
+        title: `Send this invoice to ${inv.store}?`,
+        text: `${what}. It becomes definitive in Rompslomp and is ${to}.${inv.subscription_id && !inv.one_off ? " The next months go by themselves." : ""}`,
+        yes: "Approve & send",
+        work: async () => {
+          const r = await post(url);
+          return r.mail_error ? `${r.invoice_number} is made, but not mailed: ${r.mail_error}` : r.by_hand ? `${r.invoice_number} was already definitive in Rompslomp, so it was not mailed.` : `${r.invoice_number} mailed to ${r.mailed_to}.`;
+        }
+      });
+      else if (button.dataset.do === "skip") confirmFirst({
+        title: "Skip this invoice?",
+        text: `${what}. It is not invoiced and does not come back.${inv.rompslomp_id ? " Its draft in Rompslomp stays; delete it there." : ""}`,
+        yes: "Skip",
+        work: async () => { await post(url); return "Skipped."; }
+      });
+      else confirmFirst({
+        title: `Mail ${inv.number}?`,
+        text: `${what}. ${inv.email ? `Goes to ${inv.email}.` : "This store has no Invoice Email in Merchants."}`,
+        yes: "Send",
+        work: async () => { const r = await post(url); return `${r.invoice_number} mailed to ${r.mailed_to}.`; }
+      });
+    });
+
+    drawNavSections();
+
+    api("/api/admin/me")
+      .then((me) => {
+        drawOtherSections(me.views);
+        load();
+        setTimeout(loadNavCounts, 500);
+        setInterval(loadNavCounts, 300_000);
+      })
+      .catch(() => {});
+
+    /* ---------------- who is signed in, theme, log out ---------------- */
+
+    function syncThemeSwitch() {
+      const light = document.documentElement.dataset.theme === "light";
+      $("themeSwitch").textContent = light ? "Dark mode" : "Light mode";
+      $("themeSwitch").setAttribute("aria-pressed", String(light));
+    }
+
+    $("themeSwitch").addEventListener("click", () => {
+      const light = document.documentElement.dataset.theme !== "light";
+
+      if (light) document.documentElement.dataset.theme = "light";
+      else delete document.documentElement.dataset.theme;
+
+      try { localStorage.setItem("lojiq-admin-theme", light ? "light" : "dark"); } catch { /* not remembered, still switched */ }
+      syncThemeSwitch();
+    });
+
+    syncThemeSwitch();
+
+    $("logoutButton").addEventListener("click", async () => {
+      await api("/api/admin/logout", { method: "POST", body: "{}" }).catch(() => {});
+      location.href = "/admin";
+    });
+
+    api("/api/admin/me")
+      .then((me) => { $("userName").textContent = me.user?.name || me.user?.email || ""; })
+      .catch(() => { $("userName").textContent = ""; });
+  </script>
+  <script src="/shift-select.js"></script>
+</body>
+</html>

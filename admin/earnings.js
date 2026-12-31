@@ -37,7 +37,7 @@ const money = (value) => {
 // Airtable hands a lookup back as an array even when it holds one thing.
 const first = (value) => (Array.isArray(value) ? value[0] : value);
 
-export const CHANNELS = ["Store orders", "Member WTBs", "External sales", "Forwarding"];
+export const CHANNELS = ["Store orders", "Member WTBs", "External sales", "Forwarding", "Subscriptions"];
 
 // Order statuses that undo a sale: the pair did not stay sold.
 export const UNSOLD = ["Cancelled", "Returned"];
@@ -356,6 +356,37 @@ export function forwardEarning(log = {}, money_ = {}) {
   };
 }
 
+/*
+ * One subscription invoice (admin/adminSubscriptions.js). There is no pair and
+ * nothing was bought: what is left after VAT is the profit. It counts on its
+ * invoice date, paid or not, as every other channel does.
+ */
+export function subscriptionEarning(fields = {}, store = "") {
+  const date = day(fields["Invoice Date"]);
+
+  return {
+    channel: "Subscriptions",
+    status: text(fields["Payment Status"]),
+    date,
+    at: `${date}T00:00:00`,
+    reference: text(fields["Invoice Number"]),
+    order: text(fields["Invoice Number"]),
+    shop_order: "",
+    item: "",
+    sku: "",
+    size: "",
+    product: [text(fields.Service), text(fields.Period)].filter(Boolean).join(" · "),
+    where: store,
+    vat_type: num(fields.Amount) > num(fields["Amount Excl. VAT"]) ? "VAT21" : "VAT0",
+    purchase: null,
+    selling: money(fields.Amount),
+    commission: 0,
+    gross: money(fields.Amount),
+    gross_after_tax: money(fields["Amount Excl. VAT"]),
+    pairs: 0
+  };
+}
+
 /* ---------------- the screen ---------------- */
 
 /*
@@ -429,6 +460,9 @@ export function totals(rows = []) {
 
       if (carried) {
         into.forwarded += row.pairs || 0;
+        into.fee = add(into.fee, row.selling);
+      } else if (row.channel === "Subscriptions") {
+        // A service, not a pair: a fee as well.
         into.fee = add(into.fee, row.selling);
       } else {
         into.pairs += row.pairs || 1;

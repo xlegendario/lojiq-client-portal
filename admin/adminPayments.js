@@ -61,11 +61,24 @@ export const PAYMENT_TABLES = {
     dateField: "Invoice Date",
     invoiceOnly: true,
     fields: ["Invoice Number", "Store", "Invoice Date", "Period", "Labels", "Amount", "Payment Status", "Payment Batches", "Rompslomp Invoice ID"]
+  },
+  // Monthly services (admin/adminSubscriptions.js). A draft is not open yet.
+  subscriptions: {
+    table: "Subscription Invoices",
+    statusField: "Payment Status",
+    open: ["Open"],
+    amountFields: ["Amount"],
+    batchLinkField: "Subscription Invoices",
+    idField: "Invoice Number",
+    numberField: "Invoice Number",
+    dateField: "Invoice Date",
+    invoiceOnly: true,
+    fields: ["Invoice Number", "Store", "Invoice Date", "Period", "Service", "Amount", "Payment Status", "Payment Batches", "Rompslomp Invoice ID"]
   }
 };
 
 // Which kinds of amount a filter shows.
-const KIND_SOURCES = { all: ["store", "mwtb", "labels"], store: ["store"], mwtb: ["mwtb"], labels: ["labels"] };
+const KIND_SOURCES = { all: ["store", "mwtb", "labels", "subscriptions"], store: ["store"], mwtb: ["mwtb"], labels: ["labels"], subscriptions: ["subscriptions"] };
 
 const BATCHES = "Payment Batches";
 
@@ -129,7 +142,7 @@ function rowFor(source, record, merchants) {
   const f = record.fields || {};
   const spec = PAYMENT_TABLES[source];
 
-  if (source === "labels") {
+  if (spec.invoiceOnly) {
     const merchantId = text(first(f.Store));
     const count = Number(f.Labels) || 0;
     return {
@@ -140,7 +153,7 @@ function rowFor(source, record, merchants) {
       label: text(f["Invoice Number"]),
       number: text(f.Period),
       invoice: text(f["Invoice Number"]),
-      product: `Shipping labels (${count})`,
+      product: source === "labels" ? `Shipping labels (${count})` : text(f.Service),
       sku: "",
       size: "",
       picture: "",
@@ -288,7 +301,7 @@ export async function markPaidByBankTransfer({ targets, deps, paidAt: when = "" 
   const selectedIds = new Set(records.map((item) => item.id));
   const batchIds = [...new Set(records.flatMap((item) => item.fields["Payment Batches"] || []))];
   const batches = batchIds.length
-    ? await deps.airtable.byIds(BATCHES, batchIds, ["Batch ID", "Payment Status", "Linked Orders", "Linked Member WTBs", "Label Invoices", "Mollie Payment Link ID"])
+    ? await deps.airtable.byIds(BATCHES, batchIds, ["Batch ID", "Payment Status", "Linked Orders", "Linked Member WTBs", "Label Invoices", "Subscription Invoices", "Mollie Payment Link ID"])
     : new Map();
 
   const toCancel = [];
@@ -303,7 +316,7 @@ export async function markPaidByBankTransfer({ targets, deps, paidAt: when = "" 
 
     if (batchStatus !== "Awaiting Payment") continue;
 
-    const covered = [...(batch["Linked Orders"] || []), ...(batch["Linked Member WTBs"] || []), ...(batch["Label Invoices"] || [])];
+    const covered = [...(batch["Linked Orders"] || []), ...(batch["Linked Member WTBs"] || []), ...(batch["Label Invoices"] || []), ...(batch["Subscription Invoices"] || [])];
     const outside = covered.filter((id) => !selectedIds.has(id));
 
     if (outside.length) {
@@ -320,7 +333,7 @@ export async function markPaidByBankTransfer({ targets, deps, paidAt: when = "" 
   const buyers = [...new Set(records.filter((item) => item.source === "mwtb").map((item) => first(item.fields["Buyer Seller ID"])).filter(Boolean))];
 
   const batchFields = {
-    "Order Numbers": records.map((item) => (item.source === "labels" ? item.row.label : item.row.number || item.row.label)).join(", "),
+    "Order Numbers": records.map((item) => (PAYMENT_TABLES[item.source].invoiceOnly ? item.row.label : item.row.number || item.row.label)).join(", "),
     Amount: total,
     "Payment Status": "Paid",
     "Payment Provider": "Bank Transfer",
@@ -356,7 +369,7 @@ export async function markPaidByBankTransfer({ targets, deps, paidAt: when = "" 
     await deps.airtable.update(spec.table, item.id, {
       [spec.statusField]: "Paid",
       "Paid At": paidAt,
-      // A label invoice has no payment link field.
+      // A label or subscription invoice has no payment link field.
       ...(spec.invoiceOnly ? {} : { "Payment Link": "" }),
       "Payment Batches": [...new Set([...(item.fields["Payment Batches"] || []), newBatchId])]
     });
@@ -491,17 +504,18 @@ export async function followRompslompPayments({ deps, now = new Date(), limit = 
     invoiceNumber: text(record.fields?.["Rompslomp Invoice Number"])
   }));
 
-  // Label invoices are followed the same way: one invoice, one row.
-  const labelRows = await selectAll(deps.airtable, PAYMENT_TABLES.labels.table, {
-    formula: `AND(${openPaymentFormula("labels")}, {Rompslomp Invoice ID} != '')`,
-    fields: ["Invoice Number", "Store", "Rompslomp Invoice ID"]
-  });
-  if (labelRows.length) {
-    const merchants = await loadMerchantIndex(deps.airtable);
-    for (const record of labelRows) {
+  // Label and subscription invoices are followed the same way: one invoice, one row.
+  let merchants = null;
+  for (const source of ["labels", "subscriptions"]) {
+    const invoiceRows = await selectAll(deps.airtable, PAYMENT_TABLES[source].table, {
+      formula: `AND(${openPaymentFormula(source)}, {Rompslomp Invoice ID} != '')`,
+      fields: ["Invoice Number", "Store", "Rompslomp Invoice ID"]
+    });
+    if (invoiceRows.length) merchants ||= await loadMerchantIndex(deps.airtable);
+    for (const record of invoiceRows) {
       orders.push({
         id: record.id,
-        source: "labels",
+        source,
         label: text(record.fields?.["Invoice Number"]) || record.id,
         store: merchants.byId.get(text(first(record.fields?.Store))) || "",
         invoiceId: text(record.fields?.["Rompslomp Invoice ID"]),

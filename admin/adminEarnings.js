@@ -24,10 +24,11 @@ import express from "express";
 import fs from "node:fs";
 
 import {
-  unitEarning, unitChannel, unitWtbId, externalEarning, forwardEarning,
+  unitEarning, unitChannel, unitWtbId, externalEarning, forwardEarning, subscriptionEarning,
   inPeriod, totals, byMonth, earningsCsv, CHANNELS
 } from "./earnings.js";
 import { forwardMoney } from "./adminForwarding.js";
+import { SUBSCRIPTION_INVOICES } from "./adminSubscriptions.js";
 
 const text = (value) => (value === null || value === undefined ? "" : String(value).trim());
 const first = (value) => (Array.isArray(value) ? value[0] : value);
@@ -285,12 +286,30 @@ export function createEarningsStore({ airtable = null, db = null, cacheMs = 120_
       .map((log) => forwardEarning(log, forwardMoney(log, byLog.get(log.id) || null)));
   }
 
+  // Subscription invoices that went out. A draft or a skipped month earned nothing.
+  async function subscriptions() {
+    if (!airtable) return [];
+
+    const records = await readAll(SUBSCRIPTION_INVOICES, {
+      formula: 'OR({Payment Status} = "Open", {Payment Status} = "Paid")',
+      fields: ["Invoice Number", "Store", "Service", "Period", "Invoice Date", "Amount Excl. VAT", "Amount", "Payment Status"]
+    });
+    if (!records.length) return [];
+
+    const stores = typeof airtable.byIds === "function"
+      ? await airtable.byIds("Merchants", records.map((record) => text(first(record.fields?.Store))), ["Store Name"])
+      : new Map();
+
+    return records.map((record) => subscriptionEarning(record.fields, text(stores.get(first(record.fields?.Store))?.["Store Name"])));
+  }
+
   async function build(period) {
-    const [units, wtbs, external, forwarded] = await Promise.all([
+    const [units, wtbs, external, forwarded, subscribed] = await Promise.all([
       soldUnits(period),
       confirmedWtbs(),
       externalSales(),
-      forwards()
+      forwards(),
+      subscriptions()
     ]);
 
     /*
@@ -326,7 +345,7 @@ export function createEarningsStore({ airtable = null, db = null, cacheMs = 120_
       */
       .filter((row) => row.channel);
 
-    return [...fromAirtable, ...external, ...forwarded];
+    return [...fromAirtable, ...external, ...forwarded, ...subscribed];
   }
 
   /*

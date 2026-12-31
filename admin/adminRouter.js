@@ -59,6 +59,7 @@ import { createExternalSalesStore, mountExternalSales } from "./adminExternalSal
 import { createMolliePayoutsStore, mountMolliePayouts } from "./adminMolliePayouts.js";
 import { createPaymentsLog } from "./paymentsLog.js";
 import { createCollectiveInvoicesStore, mountCollectiveInvoices } from "./adminCollectiveInvoices.js";
+import { createSubscriptionsStore, mountSubscriptions } from "./adminSubscriptions.js";
 import { createLabelInvoicesStore, createSendcloud, mountLabelInvoices } from "./adminLabelInvoices.js";
 import { mountMarketplacePayouts } from "./marketplacePayouts.js";
 import { createNordicPayouts } from "./nordicPayouts.js";
@@ -555,6 +556,30 @@ export function createAdminPortal({ usersJson, sessionSecret, airtableToken, air
     }),
     audit
   });
+
+  // Subscriptions: monthly services, invoiced and mailed by themselves once
+  // the first month is approved (admin/adminSubscriptions.js,
+  // private/admin-subscriptions.html).
+  const subscriptions = createSubscriptionsStore({
+    airtable,
+    rompslomp: createRompslomp({ token: services.rompslompToken, companyId: services.rompslompCompanyId || undefined, fetchImpl }),
+    sendMail: services.sendInvoiceMail || null,
+    mailFrom: services.invoiceMailFrom || "",
+    replyTo: services.invoiceReplyTo || ""
+  });
+  mountSubscriptions(router, {
+    store: subscriptions,
+    audit,
+    pageFile: pageFile ? path.join(path.dirname(pageFile), "admin-subscriptions.html") : ""
+  });
+  if (enabled && services.rompslompToken && externalSalesSyncMs > 0) {
+    const tick = () => subscriptions.run()
+      .then((out) => { if (out.made.length || out.invoiced.length || out.mailed.length || out.errors.length) console.log("[subscriptions]", JSON.stringify(out)); })
+      .catch((err) => console.error("[subscriptions]", err.message));
+    // Not right at the start: during a deploy the old service still runs.
+    setTimeout(tick, 5 * 60_000).unref?.();
+    setInterval(tick, 60 * 60_000).unref?.();
+  }
 
   // Inbound Scans: what came out of every scanned parcel, by tracking number
   // (admin/adminInboundScans.js, private/admin-inbound-scans.html).
@@ -1638,7 +1663,7 @@ export function createAdminPortal({ usersJson, sessionSecret, airtableToken, air
       stores: [].concat(req.query.store || []).map(text),
       storeMode: req.query.store_mode === "exclude" ? "exclude" : "include",
       search: text(req.query.q),
-      kind: ["store", "mwtb", "labels"].includes(req.query.kind) ? req.query.kind : "all"
+      kind: ["store", "mwtb", "labels", "subscriptions"].includes(req.query.kind) ? req.query.kind : "all"
     };
 
     try {
@@ -1775,7 +1800,7 @@ export function createAdminPortal({ usersJson, sessionSecret, airtableToken, air
       const result = await followRompslomp(req.admin);
       const lines = [];
 
-      if (!result.marked.length) lines.push(`Rompslomp has none of the ${result.checked} open invoiced store orders and label invoices as paid.`);
+      if (!result.marked.length) lines.push(`Rompslomp has none of the ${result.checked} open invoiced store orders, label and subscription invoices as paid.`);
 
       const byStore = new Map();
       for (const item of result.marked) {
